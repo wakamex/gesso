@@ -1772,7 +1772,7 @@ static bool area_put(gs_ui *ui, history *h, widget *w, char *buf, size_t size, c
     return put(buf, size, w, typed, n);
 }
 
-static bool area_edit(gs_ui *ui, widget *w, char *buf, size_t size, gs_rect inner, bool *moved) {
+static bool area_edit(gs_ui *ui, widget *w, char *buf, size_t size, gs_rect inner, bool *moved, bool enter_breaks) {
     bool changed = false;
     w->cursor = SDL_clamp(w->cursor, 0, (int)strlen(buf));
     history *h = history_of(ui, w, buf, false);
@@ -1828,7 +1828,7 @@ static bool area_edit(gs_ui *ui, widget *w, char *buf, size_t size, gs_rect inne
             bool home = k == SDLK_HOME;
             if (ctrl) select_to(w, home ? 0 : len, shift);
             else select_to(w, home ? wr->lines[line_at(wr, w->cursor)].start : edit_line(wr, line_at(wr, w->cursor), buf).end, shift);
-        } else if ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && shift) {
+        } else if ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && (shift || enter_breaks)) {
             before_edit(ui, h, w, buf, has ? EDIT_ONE : EDIT_TYPE, "\n"), changed |= put(buf, size, w, "\n", 1);  // (a plain Enter is the app's)
         } else if (!ctrl && !(mods & SDL_KMOD_ALT) && k >= 32 && k < 127) {
             // A printable key arrives as typed text too: it is the field's, not a shortcut's.
@@ -1845,6 +1845,10 @@ static bool area_edit(gs_ui *ui, widget *w, char *buf, size_t size, gs_rect inne
 }
 
 bool gs_ui_textarea(gs_ui *ui, gs_rect r, const char *id, char *buf, size_t size, const char *placeholder) {
+    return gs_ui_textarea_flags(ui, r, id, buf, size, placeholder, 0);
+}
+
+bool gs_ui_textarea_flags(gs_ui *ui, gs_rect r, const char *id, char *buf, size_t size, const char *placeholder, int flags) {
     uint32_t h = hash(id);
     widget *w = state(ui, h);
     float px = ui->style.text_px, lh = gs_ui_line_height(ui, px);
@@ -1875,7 +1879,7 @@ bool gs_ui_textarea(gs_ui *ui, gs_rect r, const char *id, char *buf, size_t size
         if (!SDL_TextInputActive(ui->win)) SDL_StartTextInput(ui->win);
         ui->text_focus = h;
         ui->cursor_moved = false;
-        changed = area_edit(ui, w, buf, size, inner, &moved);
+        changed = area_edit(ui, w, buf, size, inner, &moved, flags & GS_UI_ENTER_BREAKS);
         keyboard_follows(ui, h, buf, w->cursor, pressed(ui, r) || ui->cursor_moved);
     }
 

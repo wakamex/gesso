@@ -139,6 +139,21 @@ static void test_ui_multiline(void) {
     CHECK(!strcmp(area, "ab\n") && !enter);
     text("cd"), key(SDLK_RETURN, 0), multiline_frame();
     CHECK(!strcmp(area, "ab\ncd") && enter);
+    // With GS_UI_ENTER_BREAKS a plain Enter breaks the line, and the app gets none.
+    {
+        char editor[32] = "ab";
+        bool app_enter = true;
+        for (int i = 0; i < 3; i++) {
+            gs_ui_begin(ui);
+            gs_ui_textarea_flags(ui, (gs_rect){ 0, 240, 300, 40 }, "editor", editor, sizeof editor, NULL, GS_UI_ENTER_BREAKS);
+            app_enter = gs_ui_key(ui, SDLK_RETURN, 0);
+            gs_ui_end(ui);
+            if (i == 0) gs_ui_focus(ui, "editor"), key(SDLK_END, 0);
+            if (i == 1) key(SDLK_RETURN, 0), text("cd");
+        }
+        CHECK(!strcmp(editor, "ab\ncd") && !app_enter);
+        gs_ui_focus(ui, "area");
+    }
     CHECK(gs_ui_textarea_height(ui, area, 300, 4) > gs_ui_textarea_height(ui, "ab", 300, 4));
     CHECK(gs_ui_textarea_height(ui, "a\nb\nc\nd\ne\nf", 300, 4) == gs_ui_textarea_height(ui, "a\nb\nc\nd", 300, 4));
     key(SDLK_HOME, 0), key(SDLK_LEFT, 0), multiline_frame();  // to the line's start, then the end of the line before

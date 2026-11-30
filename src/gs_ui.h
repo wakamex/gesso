@@ -321,6 +321,10 @@ bool gs_ui_number(gs_ui *ui, gs_rect r, const char *id, double *value, double mi
 // fits the text up to max_lines lines for a given width, so a compose box can grow with what is typed.
 // True when the text changed this frame.
 bool gs_ui_textarea(gs_ui *ui, gs_rect r, const char *id, char *buf, size_t size, const char *placeholder);
+// The same with flags: GS_UI_ENTER_BREAKS has a plain Enter break the line too, as in a file editor,
+// and the app then gets no Enter from it.
+enum { GS_UI_ENTER_BREAKS = 8 };
+bool gs_ui_textarea_flags(gs_ui *ui, gs_rect r, const char *id, char *buf, size_t size, const char *placeholder, int flags);
 float gs_ui_textarea_height(gs_ui *ui, const char *buf, float width, int max_lines);
 // What is selected in a text area, as byte offsets into its text: true with [*start, *end) when
 // there is a selection, false with both at the cursor when there is none. gs_ui_textarea_select
