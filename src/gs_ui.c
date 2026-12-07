@@ -92,6 +92,7 @@ typedef struct { gs_rect r; bool on; } clip_state;
 typedef struct {
     float x, y, wheel;
     float pan;   // points a finger dragged the content under it down (up when negative)
+    float pan_x; // and right (left when negative), which only a picture's view takes
     float pinch; // how far two fingers pinched: the log of the scale, more than 0 spreading apart
     bool down, pressed, released;
     int clicks;  // of the last press: 2 for a double click, 3 for a triple
@@ -134,7 +135,7 @@ struct gs_ui {
     // presses there, so a drag then selects; lifted before it moved, it is a tap, a click.
     struct {
         enum { TOUCH_NONE, TOUCH_WAIT, TOUCH_PAN, TOUCH_HOLD } mode;
-        float x, y, last_y, velocity, fling;  // velocity and fling in points a second
+        float x, y, last_x, last_y, velocity, fling;  // velocity and fling in points a second
         uint64_t at, moved_at, fling_at;
         bool stopping;  // it went down on a fling, which it stops rather than tapping
         gs_rect flung;  // what the fling scrolls
@@ -408,16 +409,16 @@ static void touch_event(gs_ui *ui, const SDL_Event *e) {
         // A press stops a fling that visibly moves what it went down on, and is no tap; elsewhere, or
         // on a fling's slow tail, it is a tap as any other.
         ui->touch.stopping = fabsf(ui->touch.fling) >= FLING_VISIBLE && gs_rect_contains(ui->touch.flung, x, y);
-        ui->touch.mode = TOUCH_WAIT, ui->touch.x = x, ui->touch.y = y, ui->touch.last_y = y;
+        ui->touch.mode = TOUCH_WAIT, ui->touch.x = x, ui->touch.y = y, ui->touch.last_x = x, ui->touch.last_y = y;
         ui->touch.at = ui->touch.moved_at = now, ui->touch.velocity = ui->touch.fling = 0;
         p->x = x, p->y = y;
     } else if (e->type == SDL_EVENT_MOUSE_MOTION) {
         if (ui->touch.mode == TOUCH_WAIT && hypotf(x - ui->touch.x, y - ui->touch.y) > TOUCH_SLOP) ui->touch.mode = TOUCH_PAN;
         if (ui->touch.mode == TOUCH_PAN) {  // (the pointer stays where the finger went down, on what it scrolls)
             float dy = y - ui->touch.last_y, dt = (float)(now - ui->touch.moved_at) / 1000;
-            p->pan += dy;
+            p->pan += dy, p->pan_x += x - ui->touch.last_x;
             if (dt > 0) ui->touch.velocity = 0.7f * (dy / dt) + 0.3f * ui->touch.velocity;
-            ui->touch.last_y = y, ui->touch.moved_at = now;
+            ui->touch.last_x = x, ui->touch.last_y = y, ui->touch.moved_at = now;
         } else if (ui->touch.mode == TOUCH_HOLD) {
             p->x = x, p->y = y;
         }
@@ -2209,6 +2210,12 @@ bool gs_ui_image_view(gs_ui *ui, gs_rect r, const char *id, SDL_Texture *t) {
     if (ui->drag == h && ui->in.down) {
         w->cx -= (ui->in.x - w->want_x) * s / w->zoom, w->cy -= (ui->in.y - w->grab) * s / w->zoom;
         w->want_x = ui->in.x, w->grab = ui->in.y;
+    }
+    // A finger dragged on a touch screen, which moves the page's scroll elsewhere, moves the picture,
+    // both ways, and is no click; it does not fling on.
+    if (over && (ui->in.pan || ui->in.pan_x)) {
+        w->cx -= ui->in.pan_x * s / w->zoom, w->cy -= ui->in.pan * s / w->zoom;
+        ui->in.pan = ui->in.pan_x = 0, ui->touch.fling = 0, w->strayed = true;
     }
     // Held so that the image fills the area where it is larger than it, and is centred where it is smaller.
     float half_w = r.w * s / w->zoom / 2, half_h = r.h * s / w->zoom / 2;

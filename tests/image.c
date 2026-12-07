@@ -150,6 +150,27 @@ void test_image(void) {
         gs_ui_event(ui, &corner), gs_ui_event(ui, &down), gs_ui_event(ui, &up); CHECK(CLICKED("small", flat));
         gs_ui_event(ui, &down), gs_ui_event(ui, &up); CHECK(!CLICKED("small", flat));
     }
+    // A finger dragged on a touch screen moves a zoomed picture: 400 by 200, red on the left and blue on
+    // the right, at its own size in the area shows its middle, red then blue; dragged left 100 points,
+    // its right half, blue all across.
+    SDL_Texture *halves = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, 400, 200);
+    Uint32 *two = malloc(400 * 200 * 4);
+    for (int i = 0; two && i < 400 * 200; i++) two[i] = i % 400 < 200 ? 0xff0000ffu : 0xffff0000u;  // (RGBA32: red in the low byte)
+    if (halves && two && SDL_UpdateTexture(halves, NULL, two, 400 * 4)) {
+        gs_ui_focus(ui, "halves");
+        SDL_Event one = { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_1, .down = true } };
+        FRAME("halves", halves), gs_ui_event(ui, &one), FRAME("halves", halves);
+        SDL_Surface *before = SDL_RenderReadPixels(r, NULL);
+        CHECK(before && channel(before, 50, 100, 0) > 0.8f && channel(before, 150, 100, 2) > 0.8f);
+        SDL_DestroySurface(before);
+        SDL_Event down = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_DOWN, .which = SDL_TOUCH_MOUSEID, .button = SDL_BUTTON_LEFT, .down = true, .x = 150, .y = 100 } };
+        SDL_Event left = { .motion = { .type = SDL_EVENT_MOUSE_MOTION, .which = SDL_TOUCH_MOUSEID, .x = 50, .y = 100 } };
+        gs_ui_event(ui, &down), gs_ui_event(ui, &left), FRAME("halves", halves);
+        SDL_Surface *after = SDL_RenderReadPixels(r, NULL);
+        CHECK(after && channel(after, 50, 100, 2) > 0.8f && channel(after, 150, 100, 2) > 0.8f);
+        SDL_DestroySurface(after);
+    }
+    free(two), SDL_DestroyTexture(halves);
     SDL_DestroyTexture(big);
     gs_ui_free(ui), gs_fontset_free(fs);
     gs_images_free(im), gs_jobs_free(jobs);
