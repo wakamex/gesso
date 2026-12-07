@@ -36,3 +36,6 @@ size_t gs_images_bytes(const gs_images *im);  // compressed bytes held
 // Adds an image the app already has (a compressed JPEG or PNG file in memory) under a name used as
 // its url, as if downloaded: for bundled or generated images. False when the cache is full.
 bool gs_images_put(gs_images *im, const char *url, const void *data, size_t len);
+// A copy of the image's compressed file as it was put or downloaded (SDL_free it), for saving it, or
+// NULL when it is not held whole: never asked for, still loading, failed, or let go. Starts no download.
+void *gs_images_file(gs_images *im, const char *url, size_t *len);

@@ -311,6 +311,21 @@ bool gs_images_end_frame(gs_images *im) {
 
 size_t gs_images_bytes(const gs_images *im) { return im->bytes; }
 
+void *gs_images_file(gs_images *im, const char *url, size_t *len) {
+    uint32_t hs = hash(url);
+    void *copy = NULL;
+    SDL_LockMutex(im->lock);
+    for (int i = 0; i < MAX_IMAGES; i++) {
+        image *c = &im->items[i];
+        if (c->state == READY && c->data && c->hash == hs && !strcmp(c->url, url)) {
+            if ((copy = SDL_malloc(c->len))) memcpy(copy, c->data, c->len), *len = c->len;
+            break;
+        }
+    }
+    SDL_UnlockMutex(im->lock);
+    return copy;
+}
+
 bool gs_images_put(gs_images *im, const char *url, const void *data, size_t len) {
     uint8_t *copy = SDL_malloc(len);
     if (!copy) return false;

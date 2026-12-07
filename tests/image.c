@@ -49,6 +49,11 @@ void test_image(void) {
     bytes turned = { malloc(jpg.n + sizeof exif), jpg.n + sizeof exif };
     memcpy(turned.p, jpg.p, 2), memcpy(turned.p + 2, exif, sizeof exif), memcpy(turned.p + 2 + sizeof exif, jpg.p + 2, jpg.n - 2);
     CHECK(gs_images_put(im, "flat", png.p, png.n) && gs_images_put(im, "turned", turned.p, turned.n));
+    size_t got = 0;
+    void *file = gs_images_file(im, "flat", &got);  // (the file as put, for saving it; none for a name not held)
+    CHECK(file && got == png.n && !memcmp(file, png.p, got));
+    SDL_free(file);
+    CHECK(!gs_images_file(im, "never-put", &got));
 
     int w = 0, h = 0;
     CHECK(gs_images_size(im, "flat", &w, &h) && w == 40 && h == 20);
