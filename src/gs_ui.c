@@ -92,6 +92,7 @@ typedef struct { gs_rect r; bool on; } clip_state;
 typedef struct {
     float x, y, wheel;
     float pan;   // points a finger dragged the content under it down (up when negative)
+    float pinch; // how far two fingers pinched: the log of the scale, more than 0 spreading apart
     bool down, pressed, released;
     int clicks;  // of the last press: 2 for a double click, 3 for a triple
     SDL_Keycode keys[KEYS];
@@ -367,6 +368,7 @@ static SDL_WindowID event_window(const SDL_Event *e) {
     case SDL_EVENT_MOUSE_MOTION: return e->motion.windowID;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: return e->button.windowID;
     case SDL_EVENT_MOUSE_WHEEL: return e->wheel.windowID;
+    case SDL_EVENT_PINCH_BEGIN: case SDL_EVENT_PINCH_UPDATE: case SDL_EVENT_PINCH_END: return e->pinch.windowID;
     case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: return e->key.windowID;
     case SDL_EVENT_TEXT_INPUT: return e->text.windowID;
     case SDL_EVENT_TEXT_EDITING: return e->edit.windowID;
@@ -451,6 +453,7 @@ bool gs_ui_event(gs_ui *ui, const SDL_Event *e) {
         if (e->button.button == SDL_BUTTON_LEFT) p->down = false, p->released = true, p->x = e->button.x / window_units(ui), p->y = e->button.y / window_units(ui);
         return false;
     case SDL_EVENT_MOUSE_WHEEL: p->wheel += e->wheel.y; return false;
+    case SDL_EVENT_PINCH_UPDATE: if (e->pinch.scale > 0) p->pinch += logf(e->pinch.scale); return false;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE: p->x = p->y = OUTSIDE; return false;  // nothing is under a pointer that has left
     case SDL_EVENT_WINDOW_FOCUS_LOST: ui->composition[0] = 0, ui->capture = 0, ui->away = true; return false;  // (keys pressed elsewhere are not a hotkey field's)
     case SDL_EVENT_WINDOW_FOCUS_GAINED: ui->away = false, ui->caret_since = SDL_GetTicks(); return false;  // (the caret shows at once)
@@ -543,7 +546,7 @@ gs_rect gs_ui_begin(gs_ui *ui) {
         ui->select_unit = 1, ui->handle_begins = false;
     }
     if (ui->handle && ui->in.down) ui->in.y -= ui->lift;  // (on the line, not under the finger)
-    ui->had_input = ui->in.pressed || ui->in.released || ui->in.wheel != 0 || ui->in.pan != 0 || ui->in.nkeys || ui->in.text[0];
+    ui->had_input = ui->in.pressed || ui->in.released || ui->in.wheel != 0 || ui->in.pan != 0 || ui->in.pinch != 0 || ui->in.nkeys || ui->in.text[0];
     if (ui->in.pressed) ui->before_x = ui->press_x, ui->before_y = ui->press_y, ui->press_before = ui->press_at, ui->press_x = ui->in.x, ui->press_y = ui->in.y, ui->press_at = ui->now;
     memset(ui->taken, 0, sizeof ui->taken);
     ui->float_last = ui->float_now, ui->float_last_on = ui->float_now_on;
@@ -2172,6 +2175,9 @@ bool gs_ui_image_view(gs_ui *ui, gs_rect r, const char *id, SDL_Texture *t) {
     float before = w->zoom, px = (ui->in.x - (r.x + r.w / 2)) * s, py = (ui->in.y - (r.y + r.h / 2)) * s;  // the pointer, in screen pixels from the centre
     bool over = gs_ui_hovered(ui, r);
     if (over && ui->in.wheel) w->zoom *= powf(1.2f, ui->in.wheel), ui->in.wheel = 0;
+    // (pinched, about the fingers, as the touch screen's pointer is where the first went down; and the
+    // fingers lifted then are not a click)
+    if (over && ui->in.pinch) w->zoom *= expf(ui->in.pinch), ui->in.pinch = 0, w->strayed = true;
     bool press = pressed(ui, r);
     if (press) {
         ui->drag = h, w->strayed = false;

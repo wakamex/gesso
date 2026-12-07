@@ -213,7 +213,7 @@ float gs_ui_text_lines(gs_ui *ui, gs_rect r, const char *text, float px, SDL_FCo
 float gs_ui_line_height(const gs_ui *ui, float px);
 void gs_ui_texture(gs_ui *ui, gs_rect r, SDL_Texture *t, const SDL_FRect *src);  // fills r, cropping the source to keep its aspect
 // A picture to look at closely: the texture shown whole in r, then zoomed with the wheel about the
-// pointer (to 8 times its own size at most), moved by dragging, and switched between fitted and its
+// pointer, or by pinching on a touch screen (to 8 times its own size at most), moved by dragging, and switched between fitted and its
 // own size by a double click. With the keyboard, + and - zoom, 0 fits, 1 is its own size and the
 // arrows move it. It starts fitted, never enlarged past its own size, and stays fitted as r changes
 // until the user zooms. Give each picture an id of its own so each keeps its own place; a texture of

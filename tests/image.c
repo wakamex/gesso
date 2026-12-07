@@ -89,6 +89,13 @@ void test_image(void) {
         SDL_Event wheel_out = { .wheel = { .type = SDL_EVENT_MOUSE_WHEEL, .y = -5 } };
         gs_ui_event(ui, &wheel_out), FRAME("big", big);
         CHECK_NEAR(gs_ui_image_zoom(ui, "big"), 0.25, 1e-6);  // no smaller than fitted
+        // Pinched: spread to twice as far apart, in two steps, then back.
+        SDL_Event spread = { .pinch = { .type = SDL_EVENT_PINCH_UPDATE, .scale = 1.4142135f } };
+        gs_ui_event(ui, &spread), gs_ui_event(ui, &spread), FRAME("big", big);
+        CHECK_NEAR(gs_ui_image_zoom(ui, "big"), 0.5, 1e-4);
+        SDL_Event close = { .pinch = { .type = SDL_EVENT_PINCH_UPDATE, .scale = 0.5f } };
+        gs_ui_event(ui, &close), FRAME("big", big);
+        CHECK_NEAR(gs_ui_image_zoom(ui, "big"), 0.25, 1e-4);
         gs_ui_focus(ui, "big");
         SDL_Event one = { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_1, .down = true } }, zero = { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_0, .down = true } };
         gs_ui_event(ui, &one), FRAME("big", big);
