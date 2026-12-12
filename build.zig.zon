@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .sdl = .{
-            .url = "git+https://github.com/wakamex/SDL.git#d1e8cca854cb8995ec9fa09e0c4b3cabb32d40af",
-            .hash = "sdl-0.6.1-dev+3.4.18-SDL--kdyrAFur7a-dZVQRYPrxenMWP4C_uO9eNe-Fvsr",
+            .url = "git+https://github.com/wakamex/SDL.git#d817b58099808646a1cb6c121e2a73c34b583517",
+            .hash = "sdl-0.6.1-dev+3.4.18-SDL--k5zrAH23YGTQxvSPM2MrVis79Rt_qNk-VvRJZQ2",
         },
         .opus = .{
             .url = "https://github.com/xiph/opus/releases/download/v1.5.2/opus-1.5.2.tar.gz",
