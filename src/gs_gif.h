@@ -1,5 +1,5 @@
-// An animated GIF in memory, played in place: looping at the delays its frames give, as a chat or a
-// browser shows one. A GIF of one frame is a still picture.
+// An animated GIF or WebP in memory, played in place: looping at the delays its frames give, as a
+// chat or a browser shows one. One of one frame is a still picture. WebP files are decoded by libwebp.
 //
 // It is decoded as it plays, a frame at a time onto the frame before (with the disposal, the
 // transparency and the local colour tables real files use), so a long one costs two pictures' pixels
@@ -13,7 +13,7 @@
 
 typedef struct gs_gif gs_gif;
 
-// NULL when the bytes are not a GIF that can be read, or the renderer cannot make its texture.
+// NULL when the bytes are not a GIF or WebP that can be read, or the renderer cannot make its texture.
 gs_gif *gs_gif_open(const void *data, size_t len, SDL_Renderer *r);
 void gs_gif_free(gs_gif *g);
 void gs_gif_size(const gs_gif *g, int *width, int *height);

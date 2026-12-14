@@ -6,6 +6,8 @@
 
 #include "gs_http.h"
 #include "stb_image.h"
+#include "webp/decode.h"
+#include "webp/demux.h"
 
 #define TEXTURE_FRAMES 300  // a texture not drawn for this many frames (5 s at 60 fps) is freed
 #define MAX_IMAGES 1024
@@ -131,8 +133,24 @@ static int orientation(const uint8_t *d, size_t len) {
     return 1;
 }
 
+// A WebP's picture, or an animated one's first frame, as RGBA (libwebp; malloc's memory).
+static uint8_t *webp_decode(const uint8_t *data, size_t len, int *w, int *h) {
+    WebPAnimDecoderOptions options;
+    WebPAnimDecoderOptionsInit(&options);
+    options.color_mode = MODE_RGBA;
+    WebPAnimDecoder *d = WebPAnimDecoderNew(&(WebPData){ data, len }, &options);
+    WebPAnimInfo info;
+    uint8_t *frame, *out = NULL;
+    int at;
+    if (d && WebPAnimDecoderGetInfo(d, &info) && WebPAnimDecoderGetNext(d, &frame, &at) && (out = malloc((size_t)info.canvas_width * info.canvas_height * 4)))
+        memcpy(out, frame, (size_t)info.canvas_width * info.canvas_height * 4), *w = (int)info.canvas_width, *h = (int)info.canvas_height;
+    WebPAnimDecoderDelete(d);
+    return out;
+}
+
 // The file decoded to RGBA, the right way up. free() the result.
 static uint8_t *decode(const uint8_t *data, size_t len, int *w, int *h) {
+    if (len >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4)) return webp_decode(data, len, w, h);
     int sw, sh, n, turn = orientation(data, len);
     uint8_t *src = stbi_load_from_memory(data, (int)len, &sw, &sh, &n, 4);
     if (!src) return NULL;
@@ -230,7 +248,9 @@ bool gs_images_size(gs_images *im, const char *url, int *w, int *h) {
     image *it = entry(im, url);
     if (it && it->state == READY && !it->nw) {  // read from the file's header, without decoding it
         int sw, sh, n;
-        if (stbi_info_from_memory(it->data, (int)it->len, &sw, &sh, &n)) {
+        if (WebPGetInfo(it->data, it->len, &sw, &sh)) {
+            it->nw = sw, it->nh = sh;  // (a WebP's canvas)
+        } else if (stbi_info_from_memory(it->data, (int)it->len, &sw, &sh, &n)) {
             bool turned = orientation(it->data, it->len) >= 5;
             it->nw = turned ? sh : sw, it->nh = turned ? sw : sh;
         } else it->state = FAILED;

@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+#include "webp/demux.h"
+
 // ---- Reading the file, a frame at a time (GIF89a, w3.org/Graphics/GIF/spec-gif89a.txt) ----
 
 typedef struct {
@@ -15,6 +17,8 @@ typedef struct {
     uint16_t prefix[4096];    // the LZW dictionary
     uint8_t suffix[4096], stack[4097];
     int dispose, fx, fy, fw, fh;  // how the frame shown last goes, and where it lies
+    WebPAnimDecoder *webp;        // an animated WebP's frames, composed by libwebp in place of the above
+    int webp_at;                  // when its last frame given began, in ms
 } gs_gif_reader;
 
 static int byte_at(gs_gif_reader *r) { return r->at < r->len ? r->d[r->at++] : -1; }
@@ -24,16 +28,30 @@ static void skip_blocks(gs_gif_reader *r) {
 }
 
 static void gs_gif_reader_free(gs_gif_reader *r) {
-    if (r) SDL_free(r->canvas), SDL_free(r->saved), SDL_free(r->index), SDL_free(r);
+    if (r) WebPAnimDecoderDelete(r->webp), SDL_free(r->canvas), SDL_free(r->saved), SDL_free(r->index), SDL_free(r);
 }
 
 static void gs_gif_reader_restart(gs_gif_reader *r) {
+    if (r->webp) {
+        WebPAnimDecoderReset(r->webp), r->webp_at = 0;
+        return;
+    }
     r->at = r->first, r->dispose = 0;
     SDL_memset(r->canvas, 0, (size_t)r->w * r->h * 4);  // (the picture starts transparent, as browsers show it)
 }
 
 static gs_gif_reader *gs_gif_reader_new(const void *data, size_t len) {
     const uint8_t *d = data;
+    if (len >= 12 && !SDL_memcmp(d, "RIFF", 4) && !SDL_memcmp(d + 8, "WEBP", 4)) {  // a WebP, animated or still
+        WebPAnimDecoderOptions options;
+        WebPAnimDecoderOptionsInit(&options);
+        options.color_mode = MODE_RGBA;
+        gs_gif_reader *r = SDL_calloc(1, sizeof *r);
+        WebPAnimInfo info;
+        if (!r || !(r->webp = WebPAnimDecoderNew(&(WebPData){ d, len }, &options)) || !WebPAnimDecoderGetInfo(r->webp, &info)) return gs_gif_reader_free(r), NULL;
+        r->w = (int)info.canvas_width, r->h = (int)info.canvas_height;
+        return r;
+    }
     if (len < 13 || SDL_memcmp(d, "GIF8", 4) || (d[4] != '7' && d[4] != '9') || d[5] != 'a') return NULL;
     gs_gif_reader *r = SDL_calloc(1, sizeof *r);
     if (!r) return NULL;
@@ -100,6 +118,13 @@ static bool lzw(gs_gif_reader *r, uint8_t *out, size_t n) {
 // Composes the next frame onto the picture: 4 bytes a pixel, and how long it shows in milliseconds;
 // NULL after the last frame, or where the file breaks off.
 static const uint8_t *gs_gif_reader_next(gs_gif_reader *r, int *delay_ms) {
+    if (r->webp) {  // (libwebp composes the frame onto the canvas and says when the frame ends)
+        uint8_t *frame;
+        int ends;
+        if (!WebPAnimDecoderHasMoreFrames(r->webp) || !WebPAnimDecoderGetNext(r->webp, &frame, &ends)) return NULL;
+        *delay_ms = ends - r->webp_at, r->webp_at = ends;
+        return frame;
+    }
     // How the frame shown last goes: its area cleared, or put back as it was before it.
     for (int y = r->fy; (r->dispose == 2 || r->dispose == 3) && y < r->fy + r->fh; y++) {
         uint8_t *row = r->canvas + ((size_t)y * r->w + r->fx) * 4;

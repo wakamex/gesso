@@ -227,6 +227,34 @@ pub fn build(b: *std.Build) void {
     mod.linkLibrary(sdl);
     mod.linkLibrary(opus);
     mod.addIncludePath(opus_src.path("include"));
+    // libwebp (BSD), its decoder and its animation demuxer, for WebP stills (gs_image) and animations (gs_gif).
+    const webp_src = b.dependency("webp", .{});
+    const webp_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .pic = if (android) true else null });
+    webp_mod.addIncludePath(webp_src.path(""));
+    webp_mod.addCSourceFiles(.{
+        .root = webp_src.path("src"),
+        .files = &.{
+            "dec/alpha_dec.c",             "dec/buffer_dec.c",             "dec/frame_dec.c",             "dec/idec_dec.c",
+            "dec/io_dec.c",                "dec/quant_dec.c",              "dec/tree_dec.c",              "dec/vp8_dec.c",
+            "dec/vp8l_dec.c",              "dec/webp_dec.c",               "demux/demux.c",               "demux/anim_decode.c",
+            "dsp/alpha_processing.c",      "dsp/cpu.c",                    "dsp/dec.c",                   "dsp/dec_clip_tables.c",
+            "dsp/filters.c",               "dsp/lossless.c",               "dsp/rescaler.c",              "dsp/upsampling.c",
+            "dsp/yuv.c",                   "dsp/alpha_processing_sse2.c",  "dsp/dec_sse2.c",              "dsp/filters_sse2.c",
+            "dsp/lossless_sse2.c",         "dsp/rescaler_sse2.c",          "dsp/upsampling_sse2.c",       "dsp/yuv_sse2.c",
+            "dsp/alpha_processing_sse41.c", "dsp/dec_sse41.c",             "dsp/lossless_sse41.c",        "dsp/upsampling_sse41.c",
+            "dsp/yuv_sse41.c",             "dsp/lossless_avx2.c",          "dsp/alpha_processing_neon.c", "dsp/dec_neon.c",
+            "dsp/filters_neon.c",          "dsp/lossless_neon.c",          "dsp/rescaler_neon.c",         "dsp/upsampling_neon.c",
+            "dsp/yuv_neon.c",              "utils/bit_reader_utils.c",     "utils/color_cache_utils.c",   "utils/filters_utils.c",
+            "utils/huffman_utils.c",       "utils/palette.c",              "utils/quant_levels_dec_utils.c", "utils/rescaler_utils.c",
+            "utils/random_utils.c",        "utils/thread_utils.c",         "utils/utils.c",
+        },
+        .flags = &.{ "-std=c11", "-w", "-fno-sanitize=undefined" },
+    });
+    useSdk(webp_mod, macos_sdk);
+    const webp = b.addLibrary(.{ .name = "webp", .linkage = .static, .root_module = webp_mod });
+    if (android) useNdk(webp, sdl_dep);
+    mod.linkLibrary(webp);
+    mod.addIncludePath(webp_src.path("src"));
     if (target.result.os.tag == .windows) for ([_][]const u8{ "winhttp", "crypt32", "shell32", "ole32" }) |l| mod.linkSystemLibrary(l, .{});
     // gs_desk, one implementation per system.
     mod.addCSourceFiles(.{ .root = b.path("src"), .files = &.{"gs_desk.c"}, .flags = flags });

@@ -1,5 +1,5 @@
 // gs_image: an image handed over, its size, a thumbnail and the whole of it, a photo that says how
-// it is to be turned; and gs_ui's view of one, zoomed and moved.
+// it is to be turned, WebP files; and gs_ui's view of one, zoomed and moved.
 #include <SDL3/SDL.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,6 +59,14 @@ void test_image(void) {
     CHECK(gs_images_size(im, "flat", &w, &h) && w == 40 && h == 20);
     CHECK(gs_images_size(im, "turned", &w, &h) && w == 20 && h == 40);  // the right way up
     CHECK(gs_images_get(im, "flat", 10, 10) != NULL);
+    // A WebP, still and animated (its first frame): its size from its header, and a texture.
+    size_t webp_len = 0, anim_len = 0;
+    void *webp = SDL_LoadFile("tests/gifs/still.webp", &webp_len), *anim = SDL_LoadFile("tests/gifs/anim.webp", &anim_len);
+    CHECK(webp && anim && gs_images_put(im, "still.webp", webp, webp_len) && gs_images_put(im, "anim.webp", anim, anim_len));
+    CHECK(gs_images_size(im, "still.webp", &w, &h) && w == 5 && h == 3);
+    CHECK(gs_images_size(im, "anim.webp", &w, &h) && w == 8 && h == 8);
+    CHECK(gs_images_get(im, "still.webp", 5, 3) != NULL && gs_images_get(im, "anim.webp", 8, 8) != NULL);
+    SDL_free(webp), SDL_free(anim);
     CHECK(gs_images_full(im, "turned", &w, &h) == NULL);  // decoded on a worker first
     gs_jobs_wait(jobs);
     CHECK(gs_images_end_frame(im));  // which says to draw again

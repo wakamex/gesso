@@ -1,6 +1,7 @@
 // gs_gif on tests/gifs (made by tests/gifs/make.py): the frames it composes match Pillow's, frame for
 // frame, through disposal to the background and to the frame before, a transparent pixel and local
-// colour tables; it plays at the file's delays and loops; a GIF of one frame is a still.
+// colour tables; it plays at the file's delays and loops; a GIF of one frame is a still. Animated WebP
+// files play the same way, their frames matching Pillow's (tests/gifs/make_webp.py).
 #include <SDL3/SDL.h>
 #include <string.h>
 
@@ -101,6 +102,28 @@ void test_gif(void) {
         CHECK(same_as_size(r, g, moving_want + (size_t)i * 64 * 48 * 4, 64, 48));
     }
     gs_gif_free(g), SDL_free(moving), SDL_free(moving_want);
+
+    // An animated WebP (tests/gifs/make_webp.py): its frames as Pillow composes them, at its durations,
+    // round to the first; a still WebP is a still.
+    size_t webp_len = 0, webp_want_len = 0, webp_still_len = 0;
+    void *webp = SDL_LoadFile("tests/gifs/anim.webp", &webp_len), *webp_still = SDL_LoadFile("tests/gifs/still.webp", &webp_still_len);
+    uint8_t *webp_want = SDL_LoadFile("tests/gifs/anim_webp.rgba", &webp_want_len);
+    g = webp && webp_want_len == 3 * 8 * 8 * 4 ? gs_gif_open(webp, webp_len, r) : NULL;
+    CHECK(g && gs_gif_animated(g) && same_as(r, g, webp_want));
+    if (g) {
+        gs_gif_play(g, true);
+        CHECK(gs_gif_due_ms(g) > 40 && gs_gif_due_ms(g) <= 50);  // (the first frame's 50 ms)
+        for (int i = 1; i <= 3; i++) {
+            until_next(g, 200);
+            CHECK(same_as(r, g, webp_want + (i % 3) * 256));
+        }
+    }
+    gs_gif_free(g);
+    s = webp_still ? gs_gif_open(webp_still, webp_still_len, r) : NULL;
+    w = h = 0;
+    if (s) gs_gif_size(s, &w, &h);
+    CHECK(s && !gs_gif_animated(s) && w == 5 && h == 3);
+    gs_gif_free(s), SDL_free(webp), SDL_free(webp_still), SDL_free(webp_want);
     SDL_DestroyRenderer(r), SDL_DestroySurface(target);
     SDL_free(anim), SDL_free(still), SDL_free(want);
 }
