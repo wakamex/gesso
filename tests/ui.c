@@ -1069,6 +1069,33 @@ static void test_ui_select_across(void) {
     pointer(SDL_EVENT_MOUSE_BUTTON_UP, mid, 80), convo_frame();
 }
 
+// A selection dragged to the bottom edge of a page, as a handle drags it on a phone, scrolls the page
+// on while it is held there.
+static int page_range[20][2];
+static void page_frame(void) {
+    gs_ui_begin(ui);
+    gs_rect p = gs_ui_page_begin(ui, (gs_rect){ 0, 0, 200, 100 }, "page");
+    float y = p.y;
+    for (int i = 0; i < 20; i++) {
+        char id[8];
+        SDL_snprintf(id, sizeof id, "t%d", i);
+        y += gs_ui_text_select(ui, (gs_rect){ p.x, y, p.w, 0 }, id, "a line of text to select", 14, (SDL_FColor){ 1, 1, 1, 1 }, NULL, 0, &page_range[i][0], &page_range[i][1], NULL);
+    }
+    gs_ui_page_end(ui, y);
+    gs_ui_end(ui);
+}
+
+static void test_ui_select_page(void) {
+    if (gs_ui_text_width(ui, "see", 14) <= 0) return;  // (no font to shape with)
+    page_frame(), page_frame();
+    CHECK(gs_ui_page_scroll(ui, "page") == 0);
+    pointer(SDL_EVENT_MOUSE_MOTION, 5, 5), pointer(SDL_EVENT_MOUSE_BUTTON_DOWN, 5, 5), page_frame();
+    pointer(SDL_EVENT_MOUSE_MOTION, 5, 98), page_frame();
+    for (int i = 0; i < 30; i++) SDL_Delay(10), page_frame();
+    CHECK(gs_ui_page_scroll(ui, "page") > 20);
+    pointer(SDL_EVENT_MOUSE_BUTTON_UP, 5, 98), page_frame();
+}
+
 // A paragraph in three fonts: a bold word set wider than the same word plain, a code word on its own
 // background, a link in a bold run that is clicked, and a drag that selects across the changes of font.
 static void test_ui_text_spans(SDL_Renderer *r) {
@@ -1414,6 +1441,7 @@ void test_ui(void) {
     test_ui_long_text();
     test_ui_text_select(r);
     test_ui_select_across();
+    test_ui_select_page();
     fonts_of_ui = fs, test_ui_text_spans(r);
     test_ui_cut();
     test_ui_text_weight(r, fs);

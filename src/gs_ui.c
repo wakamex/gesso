@@ -149,9 +149,10 @@ struct gs_ui {
     // each is in (and the text's selection group), its offset there, and its stretch of the line,
     // where its handle hangs. While a handle is dragged (1 the start's, 2 the end's) the other end
     // anchors the selection and the pointer is read `lift` points higher, on the line the finger is under.
-    struct { uint32_t id, group; int offset; gs_rect r; bool editable; } ends_now[2], ends[2];
+    // (each end's page, and the clip it was drawn in: a handle shows only while its end does)
+    struct { uint32_t id, group, page; int offset; gs_rect r, clip; bool editable; } ends_now[2], ends[2];
     gs_rect handle_at[2];
-    bool handles_shown, handle_begins, magnifying;
+    bool handles_shown, handle_begins, magnifying, long_pressed_before;
     int handle;
     float lift;
     bool taken[KEYS];
@@ -167,6 +168,7 @@ struct gs_ui {
     float anchor_top;              // where the text it began in is on screen, as last drawn; far off when it is not drawn
     bool anchor_seen;              // ...which it was this frame
     uint32_t list_id, select_list; // the list or flow being drawn; the one the selection's texts are in
+    uint32_t select_page;          // the page the selection's texts are in, which scrolls as it is dragged to an edge
     uint64_t select_scrolled;      // when a flow last scrolled for the selection
     bool marked;             // the keyboard moved the focus last, so the control that has it is marked
     stop stops[STOPS], last_stops[STOPS];  // the Tab order: this frame's as it is drawn, and the last frame's, which Tab walks
@@ -405,7 +407,8 @@ static void touch_event(gs_ui *ui, const SDL_Event *e) {
         return;
     }
     if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-        ui->long_pressed = false;  // (the toolbar of the last selection goes)
+        // (the toolbar of the last selection goes, and its handles, unless the touch scrolls: then they stay)
+        ui->long_pressed_before = ui->long_pressed, ui->long_pressed = false;
         // A press stops a fling that visibly moves what it went down on, and is no tap; elsewhere, or
         // on a fling's slow tail, it is a tap as any other.
         ui->touch.stopping = fabsf(ui->touch.fling) >= FLING_VISIBLE && gs_rect_contains(ui->touch.flung, x, y);
@@ -413,7 +416,7 @@ static void touch_event(gs_ui *ui, const SDL_Event *e) {
         ui->touch.at = ui->touch.moved_at = now, ui->touch.velocity = ui->touch.fling = 0;
         p->x = x, p->y = y;
     } else if (e->type == SDL_EVENT_MOUSE_MOTION) {
-        if (ui->touch.mode == TOUCH_WAIT && hypotf(x - ui->touch.x, y - ui->touch.y) > TOUCH_SLOP) ui->touch.mode = TOUCH_PAN;
+        if (ui->touch.mode == TOUCH_WAIT && hypotf(x - ui->touch.x, y - ui->touch.y) > TOUCH_SLOP) ui->touch.mode = TOUCH_PAN, ui->long_pressed = ui->long_pressed_before;
         if (ui->touch.mode == TOUCH_PAN) {  // (the pointer stays where the finger went down, on what it scrolls)
             float dy = y - ui->touch.last_y, dt = (float)(now - ui->touch.moved_at) / 1000;
             p->pan += dy, p->pan_x += x - ui->touch.last_x;
@@ -541,7 +544,7 @@ gs_rect gs_ui_begin(gs_ui *ui) {
             w->anchor = ui->ends[other].offset, w->cursor = ui->ends[ui->handle - 1].offset, w->anchored = true;
             ui->drag = ui->ends[other].id;
         } else {
-            ui->selecting = ui->ends[other].id, ui->select_group = ui->ends[other].group, ui->select_list = 0;
+            ui->selecting = ui->ends[other].id, ui->select_group = ui->ends[other].group, ui->select_list = 0, ui->select_page = ui->ends[other].page;
             ui->select_lo = ui->select_hi = ui->ends[other].offset;
         }
         ui->select_unit = 1, ui->handle_begins = false;
@@ -879,8 +882,10 @@ static gs_rect union_rect(gs_rect a, gs_rect b) {
 // What is selected, [lo, hi) of control or text `id`, drawn at r: where the floating toolbar goes
 // over it, and, the first and the last drawn in a frame, its two ends.
 static void selection_drawn(gs_ui *ui, gs_rect r, bool editable, uint32_t id, int lo, int hi) {
-    if (!ui->selected_any) ui->ends_now[0].id = id, ui->ends_now[0].group = ui->group, ui->ends_now[0].offset = lo, ui->ends_now[0].r = r, ui->ends_now[0].editable = editable;
-    ui->ends_now[1].id = id, ui->ends_now[1].group = ui->group, ui->ends_now[1].offset = hi, ui->ends_now[1].r = r, ui->ends_now[1].editable = editable;
+    gs_rect clip = ui->clip.on ? ui->clip.r : (gs_rect){ -1e9f, -1e9f, 2e9f, 2e9f };
+    for (int k = ui->selected_any ? 1 : 0; k < 2; k++)
+        ui->ends_now[k].id = id, ui->ends_now[k].group = ui->group, ui->ends_now[k].page = ui->page, ui->ends_now[k].offset = k ? hi : lo,
+        ui->ends_now[k].r = r, ui->ends_now[k].clip = clip, ui->ends_now[k].editable = editable;
     ui->selected_at = ui->selected_any ? union_rect(ui->selected_at, r) : r;
     ui->selected_any = true, ui->selected_editable |= editable;
 }
@@ -897,7 +902,7 @@ static float rich_select(gs_ui *ui, gs_rect r, const char *id, const rich *t, SD
     bool over = gs_ui_hovered(ui, box), press = ui->in.pressed && over;
     if (press) {
         ui->selecting = h, ui->select_group = ui->group, ui->select_began = true, ui->select_unit = SDL_clamp(ui->in.clicks, 1, 3);
-        ui->select_list = 0, ui->select_scrolled = ui->now;
+        ui->select_list = ui->select_page = 0, ui->select_scrolled = ui->now;
     }
     bool anchor = ui->selecting == h, member = !anchor && ui->selecting && ui->group && ui->group == ui->select_group;
     if (anchor || member) {
@@ -914,6 +919,7 @@ static float rich_select(gs_ui *ui, gs_rect r, const char *id, const rich *t, SD
             }
         }
         if (ui->list_id) ui->select_list = ui->list_id;
+        if (ui->page) ui->select_page = ui->page;
         if (anchor) {  // the text it began in: from the unit pressed on to the pointer
             if (press) ui->select_lo = p0, ui->select_hi = p1;
             ui->anchor_top = box.y, ui->anchor_seen = true;
@@ -2346,6 +2352,14 @@ gs_rect gs_ui_page_begin(gs_ui *ui, gs_rect area, const char *id) {
         else w->scroll += d * (1 - expf(-(float)(ui->now - w->since) / 70)), wake_within(ui, 16);
         w->since = ui->now;
     }
+    // A selection dragged past its top or bottom edge, a handle's too, scrolls it, the faster the further past.
+    if (ui->selecting && ui->select_page == h && ui->in.down && max > 0) {
+        float edge = fminf(24, area.h / 4), d = 0, dt = (float)SDL_min(ui->now - ui->select_scrolled, 100) / 1000;
+        if (ui->in.y < area.y + edge) d = ui->in.y - (area.y + edge);
+        if (ui->in.y > area.y + area.h - edge) d = ui->in.y - (area.y + area.h - edge);
+        if (d) w->scroll += SDL_clamp(d * 12, -3000, 3000) * dt, w->eased = false, wake_within(ui, 16);
+        ui->select_scrolled = ui->now;
+    }
     w->scroll = SDL_clamp(w->scroll, 0, max);
     ui->page = h;
     ui->page_clip = clip_push(ui, area);
@@ -2442,9 +2456,11 @@ void gs_ui_end(gs_ui *ui) {
         SDL_memcpy(ui->ends, ui->ends_now, sizeof ui->ends);
         const float radius = 11;
         for (int k = 0; k < 2; k++) {
-            gs_rect r = ui->ends[k].r;
+            gs_rect r = ui->ends[k].r, c = ui->ends[k].clip;
             float x = k ? r.x + r.w : r.x, y = r.y + r.h;
             ui->handle_at[k] = (gs_rect){ k ? x : x - 2 * radius, y, 2 * radius, 2 * radius };
+            // (an end scrolled out of its page's view: no handle, which would show over what is beside the page)
+            if (y < c.y || y > c.y + c.h) { ui->handle_at[k] = (gs_rect){ -1e9f, -1e9f, 0, 0 }; continue; }
             fl_item *f = defer(ui, FL_ROUND, ui->handle_at[k], ui->style.accent, NULL, 0, 0);
             f->radius = radius;
             defer(ui, FL_FILL, (gs_rect){ k ? x : x - radius, y, radius, radius }, ui->style.accent, NULL, 0, 0);  // (the corner that points)
