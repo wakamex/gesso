@@ -101,6 +101,27 @@ void gs_mix_set_volume(float v) {
     gs_mix_unlock();
 }
 
+#if defined(__ANDROID__)
+#include "gs_android.h"
+
+bool gs_mix_focus(bool take) {
+    static jclass focus;
+    static bool held;
+    if (take == held) return true;
+    JNIEnv *env = SDL_GetAndroidJNIEnv();
+    if (!focus && !(focus = gs_android_class(env, "dev.wakamex.gesso.Focus"))) return SDL_LogError(SDL_LOG_CATEGORY_AUDIO, "gs_mix_focus: %s", SDL_GetError()), false;
+    jobject activity = SDL_GetAndroidActivity();
+    bool ok = true;
+    if (take) ok = (*env)->CallStaticBooleanMethod(env, focus, (*env)->GetStaticMethodID(env, focus, "take", "(Landroid/app/Activity;)Z"), activity) && !gs_android_threw(env);
+    else (*env)->CallStaticVoidMethod(env, focus, (*env)->GetStaticMethodID(env, focus, "give", "(Landroid/app/Activity;)V"), activity), gs_android_threw(env);
+    (*env)->DeleteLocalRef(env, activity);
+    if (ok) held = take;
+    return ok;
+}
+#else
+bool gs_mix_focus(bool take) { (void)take; return true; }
+#endif
+
 void gs_mix_add(gs_mix_fn *fn, void *user) {
     gs_mix_lock();
     if (mix.n < MAX_SOURCES) mix.src[mix.n].fn = fn, mix.src[mix.n++].user = user;

@@ -17,6 +17,12 @@ void gs_mix_lock(void);
 void gs_mix_unlock(void);
 void gs_mix_set_volume(float v);
 
+// Takes (true) or gives back (false) the system's audio focus, which on Android pauses other apps'
+// sound and is what Android Auto and other car hosts play the phone's sound for: an app that plays
+// without it is silent in the car. Elsewhere it does nothing. Taken only while there is sound to hear,
+// as other apps stay paused while it is held. False when Android refused it.
+bool gs_mix_focus(bool take);
+
 // Sums every source into lr (overwritten) with a soft limiter. Called by the device, or directly.
 void gs_mix_render(float *lr, int frames);
 
