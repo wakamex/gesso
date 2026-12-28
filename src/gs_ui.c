@@ -14,7 +14,7 @@
 
 #define STATES 128     // widgets with state between frames (ids hashed into a small table)
 #define FLOATING 64    // rows drawn in the floating layer per frame
-#define KEYS 32        // key presses kept per frame
+#define KEYS 256       // key presses kept per frame (an on-screen keyboard's correction is a key for each character it takes out)
 #define STOPS 256      // controls in the Tab order per frame
 #define DIM 0.45f      // the opacity of controls drawn disabled and dimmed
 #define TOOLTIP_MS 500
@@ -99,6 +99,7 @@ typedef struct {
     SDL_Keycode keys[KEYS];
     SDL_Keymod mods[KEYS];
     SDL_Scancode scans[KEYS];
+    bool own[KEYS];     // the key is an on-screen keyboard's edit put into keys, not one pressed
     int text_at[KEYS];  // how much of text had come before each key: an on-screen keyboard's
                         // corrections come as backspaces between pieces of text, in an order that counts
     int nkeys;
@@ -210,7 +211,9 @@ struct gs_ui {
     int wait_ms;
     bool focus_moved;        // the keyboard went to another control since the last frame ended
     uint32_t text_focus;     // the field or text area that took text input this frame
-    uint32_t keyboard_at;    // the control whose cursor the on-screen keyboard was last told of
+    uint32_t keyboard_at;    // the control whose text and cursor the on-screen keyboard was last told of
+    uint32_t keyboard_text;  // that text after the last frame, hashed, and what was selected of it:
+    int keyboard_cursor, keyboard_anchor;  // where they differ, something else than typing changed them
     bool cursor_moved;       // a key moved a cursor other than by typing (an arrow, Home, a paste)
     bool had_input;          // this frame was handed a press, a release, the wheel, a key or text
     history histories[HISTORIES];
@@ -462,7 +465,7 @@ bool gs_ui_event(gs_ui *ui, const SDL_Event *e) {
     case SDL_EVENT_WINDOW_FOCUS_LOST: ui->composition[0] = 0, ui->capture = 0, ui->away = true; return false;  // (keys pressed elsewhere are not a hotkey field's)
     case SDL_EVENT_WINDOW_FOCUS_GAINED: ui->away = false, ui->caret_since = SDL_GetTicks(); return false;  // (the caret shows at once)
     case SDL_EVENT_KEY_DOWN:  // (whether a key is taken is settled while drawing: see gs_ui_key)
-        if (p->nkeys < KEYS) p->keys[p->nkeys] = e->key.key, p->scans[p->nkeys] = e->key.scancode, p->text_at[p->nkeys] = (int)strlen(p->text), p->mods[p->nkeys++] = e->key.mod;
+        if (p->nkeys < KEYS) p->keys[p->nkeys] = e->key.key, p->scans[p->nkeys] = e->key.scancode, p->own[p->nkeys] = !e->key.raw, p->text_at[p->nkeys] = (int)strlen(p->text), p->mods[p->nkeys++] = e->key.mod;
         return false;
     case SDL_EVENT_TEXT_INPUT:
         typed_add(p, e->text.text);
@@ -1469,18 +1472,35 @@ static void pointer_select(gs_ui *ui, widget *w, const char *buf, int at, int un
     w->anchored = true;
 }
 
-// The field's edits: typed text, and the keys that move the cursor or change the text.
-// The on-screen keyboard composes and corrects at the cursor of the field or text area `h` with the
-// text before it, told again when the keyboard comes to the control and whenever its cursor moves
-// other than by typing (Android's keyboard otherwise keeps working where typing last left it).
-static void keyboard_follows(gs_ui *ui, uint32_t h, const char *buf, int cursor, bool moved) {
-    if (!moved && ui->keyboard_at == h) return;
-    ui->keyboard_at = h;
 #ifdef __ANDROID__
-    gs_android_keyboard_restart(buf, (size_t)cursor);
-#else
-    (void)buf, (void)cursor;
+static int anchor_of(const widget *w) { return w->anchored ? w->anchor : w->cursor; }
 #endif
+
+// True when the text of the field or text area `h`, or what is selected of it, is no longer what the
+// last frame left: a drag, a selection's handles or the app changed it. (Asked before the frame's typing;
+// a drag's selection waits until it is let go.)
+static bool keyboard_behind(const gs_ui *ui, uint32_t h, const widget *w, const char *buf) {
+#ifdef __ANDROID__
+    return ui->keyboard_at == h && !ui->in.down && (w->cursor != ui->keyboard_cursor || anchor_of(w) != ui->keyboard_anchor || hash(buf) != ui->keyboard_text);
+#else
+    (void)ui, (void)h, (void)w, (void)buf;
+    return false;
+#endif
+}
+
+// The on-screen keyboard composes and corrects at the cursor of the field or text area `h` in the text
+// around it, told again when the keyboard comes to the control and whenever its text or cursor changes
+// other than by typing (Android's keyboard otherwise keeps working where typing last left it).
+static void keyboard_follows(gs_ui *ui, uint32_t h, const widget *w, const char *buf, bool secret, bool moved) {
+#ifdef __ANDROID__
+    int anchor = anchor_of(w);
+    if (moved || ui->keyboard_at != h) gs_android_keyboard_restart(secret ? "" : buf, secret ? 0 : (size_t)SDL_min(anchor, w->cursor), secret ? 0 : (size_t)SDL_max(anchor, w->cursor));
+    // (while a drag selects, what the keyboard was told of stays the place it was pressed at)
+    if (moved || ui->keyboard_at != h || !ui->in.down) ui->keyboard_text = hash(buf), ui->keyboard_cursor = w->cursor, ui->keyboard_anchor = anchor;
+#else
+    (void)w, (void)buf, (void)secret, (void)moved;
+#endif
+    ui->keyboard_at = h;
 }
 
 // Typed text in the selection's place, at the cursor; a paste (`one`) is one step to undo.
@@ -1497,6 +1517,7 @@ static bool field_put(gs_ui *ui, history *h, widget *w, char *buf, size_t size, 
     return true;
 }
 
+// The field's edits: typed text, and the keys that move the cursor or change the text.
 static bool edit(gs_ui *ui, widget *w, char *buf, size_t size, bool secret) {
     bool changed = false;
     size_t len = strlen(buf);
@@ -1553,7 +1574,7 @@ static bool edit(gs_ui *ui, widget *w, char *buf, size_t size, bool secret) {
             continue;
         }
         ui->taken[i] = true, ui->caret_since = ui->now;
-        if (k != SDLK_BACKSPACE && k != SDLK_DELETE && !(k >= 32 && k < 127 && !ctrl)) ui->cursor_moved = true;
+        if (!ui->in.own[i] && k != SDLK_BACKSPACE && k != SDLK_DELETE && !(k >= 32 && k < 127 && !ctrl)) ui->cursor_moved = true;
     }
     changed |= field_put(ui, h, w, buf, size, &len, typed + done, strlen(typed + done), false);
     after_edits(h, w, buf);
@@ -1609,9 +1630,10 @@ static bool field(gs_ui *ui, gs_rect r, const char *id, char *buf, size_t size, 
         if (!SDL_TextInputActive(ui->win)) SDL_StartTextInput(ui->win);
         ui->text_focus = h;
         ui->cursor_moved = false;
+        bool behind = keyboard_behind(ui, h, w, buf);
         changed = edit(ui, w, buf, size, masked);
         bool secret = flags & GS_UI_MASKED;  // (a secret is not the keyboard's to learn)
-        keyboard_follows(ui, h, secret ? "" : buf, secret ? 0 : w->cursor, press || ui->cursor_moved);
+        keyboard_follows(ui, h, w, buf, secret, press || behind || ui->cursor_moved);
     }
     if (!focused) w->anchored = false;  // (a selection is the focused field's)
     int cursor = masked ? bullets(buf, w->cursor, dots, sizeof dots) : w->cursor;
@@ -1847,7 +1869,7 @@ static bool area_edit(gs_ui *ui, widget *w, char *buf, size_t size, gs_rect inne
         }
         if (!vertical) w->want = false;
         ui->taken[i] = true, ui->caret_since = ui->now, *moved = true;
-        if (k != SDLK_BACKSPACE && k != SDLK_DELETE && k != SDLK_RETURN && k != SDLK_KP_ENTER && !(k >= 32 && k < 127 && !ctrl)) ui->cursor_moved = true;
+        if (!ui->in.own[i] && k != SDLK_BACKSPACE && k != SDLK_DELETE && k != SDLK_RETURN && k != SDLK_KP_ENTER && !(k >= 32 && k < 127 && !ctrl)) ui->cursor_moved = true;
     }
     if (ui->in.text[done]) changed |= area_put(ui, h, w, buf, size, ui->in.text + done, strlen(ui->in.text + done)), *moved = true;
     after_edits(h, w, buf);
@@ -1889,8 +1911,9 @@ bool gs_ui_textarea_flags(gs_ui *ui, gs_rect r, const char *id, char *buf, size_
         if (!SDL_TextInputActive(ui->win)) SDL_StartTextInput(ui->win);
         ui->text_focus = h;
         ui->cursor_moved = false;
+        bool behind = keyboard_behind(ui, h, w, buf);
         changed = area_edit(ui, w, buf, size, inner, &moved, flags & GS_UI_ENTER_BREAKS);
-        keyboard_follows(ui, h, buf, w->cursor, pressed(ui, r) || ui->cursor_moved);
+        keyboard_follows(ui, h, w, buf, false, pressed(ui, r) || behind || ui->cursor_moved);
     }
 
     const gs_wrap *wr = wrap_of(ui, buf, px, inner.w);

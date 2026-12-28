@@ -17,9 +17,11 @@ public final class Keyboard {
         return insets == null ? 0 : insets.getInsets(WindowInsets.Type.ime()).bottom;
     }
 
-    // Starts the keyboard's input again at the app's cursor, `before` being the text before it.
-    public static void restart(byte[] before) {
-        SDLActivity.restartTextInput(new String(before, StandardCharsets.UTF_8));
+    // Starts the keyboard's input again with the app's text around its cursor, in UTF-8, bytes start to
+    // end of it selected (both the cursor, when nothing is).
+    public static void restart(byte[] text, int start, int end) {
+        String before = new String(text, 0, start, StandardCharsets.UTF_8), selected = new String(text, start, end - start, StandardCharsets.UTF_8);
+        SDLActivity.restartTextInput(before + selected + new String(text, end, text.length - end, StandardCharsets.UTF_8), before.length(), before.length() + selected.length());
     }
 
     static native void heard(String line);
