@@ -346,6 +346,62 @@ void *gs_images_file(gs_images *im, const char *url, size_t *len) {
     return copy;
 }
 
+// ---- Copied to the clipboard ----
+
+typedef struct { void *png, *bmp; size_t png_len, bmp_len; } clip_image;
+
+static const void *clip_give(void *user, const char *mime, size_t *len) {
+    clip_image *c = user;
+    bool png = mime && !strcmp(mime, "image/png"), bmp = mime && !strcmp(mime, "image/bmp");
+    *len = png ? c->png_len : bmp ? c->bmp_len : 0;
+    return png ? c->png : bmp ? c->bmp : NULL;
+}
+
+static void clip_free(void *user) {
+    clip_image *c = user;
+    SDL_free(c->png), SDL_free(c->bmp), SDL_free(c);
+}
+
+// A surface's file in memory (SDL_free it), NULL on failure.
+static void *saved(SDL_Surface *s, bool png, size_t *len) {
+    SDL_IOStream *io = SDL_IOFromDynamicMem();
+    if (!io) return NULL;
+    void *file = NULL;
+    if (png ? SDL_SavePNG_IO(s, io, false) : SDL_SaveBMP_IO(s, io, false)) {
+        SDL_PropertiesID p = SDL_GetIOProperties(io);
+        file = SDL_GetPointerProperty(p, SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, NULL), *len = (size_t)SDL_GetIOSize(io);
+        SDL_SetPointerProperty(p, SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, NULL);  // (ours now)
+    }
+    SDL_CloseIO(io);
+    return file;
+}
+
+bool gs_images_copy(gs_images *im, const char *url) {
+#ifdef SDL_PLATFORM_ANDROID
+    (void)im, (void)url;
+    return false;
+#else
+    size_t len;
+    void *file = gs_images_file(im, url, &len);
+    int w, h;
+    uint8_t *px = file ? decode(file, len, &w, &h) : NULL;
+    SDL_Surface *whole = px ? SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, px, w * 4) : NULL;
+    // (a BMP's see-through parts are read in different ways, so it has none)
+    SDL_Surface *plain = whole ? SDL_CreateSurface(w, h, SDL_PIXELFORMAT_BGR24) : NULL;
+    clip_image *c = SDL_calloc(1, sizeof *c);
+    if (c && plain && SDL_FillSurfaceRect(plain, NULL, SDL_MapSurfaceRGB(plain, 255, 255, 255)) && SDL_BlitSurface(whole, NULL, plain, NULL)) {
+        c->bmp = saved(plain, false, &c->bmp_len);
+        if (len > 8 && !memcmp(file, "\x89PNG", 4)) c->png = file, c->png_len = len, file = NULL;
+        else c->png = saved(whole, true, &c->png_len);
+    }
+    SDL_DestroySurface(plain), SDL_DestroySurface(whole);
+    free(px), SDL_free(file);
+    if (!c || !c->png || !c->bmp) { if (c) clip_free(c); return false; }
+    const char *kinds[] = { "image/png", "image/bmp" };
+    return SDL_SetClipboardData(clip_give, clip_free, c, kinds, 2);
+#endif
+}
+
 bool gs_images_put(gs_images *im, const char *url, const void *data, size_t len) {
     uint8_t *copy = SDL_malloc(len);
     if (!copy) return false;

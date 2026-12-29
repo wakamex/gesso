@@ -67,6 +67,20 @@ void test_image(void) {
     CHECK(gs_images_size(im, "anim.webp", &w, &h) && w == 8 && h == 8);
     CHECK(gs_images_get(im, "still.webp", 5, 3) != NULL && gs_images_get(im, "anim.webp", 8, 8) != NULL);
     SDL_free(webp), SDL_free(anim);
+    // Copied: a PNG as its own file, and as BMP; a photo that says how it is turned the right way up in both.
+    CHECK(!gs_images_copy(im, "never-put") && gs_images_copy(im, "flat"));
+    void *clip = SDL_GetClipboardData("image/png", &got);
+    CHECK(clip && got == png.n && !memcmp(clip, png.p, got));
+    SDL_free(clip);
+    CHECK(gs_images_copy(im, "turned"));
+    for (int i = 0; i < 2; i++) {
+        clip = SDL_GetClipboardData(i ? "image/bmp" : "image/png", &got);
+        SDL_IOStream *io = clip ? SDL_IOFromConstMem(clip, got) : NULL;
+        SDL_Surface *c = io ? i ? SDL_LoadBMP_IO(io, true) : SDL_LoadPNG_IO(io, true) : NULL;
+        CHECK(c && c->w == 20 && c->h == 40);
+        if (c) CHECK(channel(c, 10, 5, 0) > 0.8f && channel(c, 10, 5, 2) < 0.2f && channel(c, 10, 35, 2) > 0.8f && channel(c, 10, 35, 0) < 0.2f);
+        SDL_DestroySurface(c), SDL_free(clip);
+    }
     CHECK(gs_images_full(im, "turned", &w, &h) == NULL);  // decoded on a worker first
     gs_jobs_wait(jobs);
     CHECK(gs_images_end_frame(im));  // which says to draw again
