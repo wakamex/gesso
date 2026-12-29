@@ -73,7 +73,12 @@ void test_image(void) {
     CHECK(clip && got == png.n && !memcmp(clip, png.p, got));
     SDL_free(clip);
     CHECK(gs_images_copy(im, "turned"));
+#ifdef SDL_PLATFORM_WINDOWS
+    CHECK(!SDL_HasClipboardData("image/png"));  // a photo with nothing see-through goes as BMP alone
+    for (int i = 1; i < 2; i++) {
+#else
     for (int i = 0; i < 2; i++) {
+#endif
         clip = SDL_GetClipboardData(i ? "image/bmp" : "image/png", &got);
         SDL_IOStream *io = clip ? SDL_IOFromConstMem(clip, got) : NULL;
         SDL_Surface *c = io ? i ? SDL_LoadBMP_IO(io, true) : SDL_LoadPNG_IO(io, true) : NULL;
