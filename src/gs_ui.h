@@ -413,7 +413,8 @@ void gs_ui_page_scroll_to(gs_ui *ui, const char *id, float y, bool glide);
 // each frame, everything outside it takes no pointer and no keys and is out of the Tab order.
 // Draw it last, after the rest of the frame: gs_ui_modal_begin returns the panel to lay controls out
 // in, and gs_ui_modal_end ends it. The keyboard goes back to what had it when the modal is no longer
-// drawn; the frame after that is the first to take input again.
+// drawn, or to what the app gave it with gs_ui_focus outside the modal meanwhile; the frame after that
+// is the first to take input again.
 gs_rect gs_ui_modal_begin(gs_ui *ui, float width, float height);
 void gs_ui_modal_end(gs_ui *ui);
 // A question with two answers, as a modal. Call it each frame while the question stands, after the

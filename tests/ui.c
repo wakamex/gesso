@@ -491,6 +491,16 @@ static void test_ui_form(void) {
     key(SDLK_ESCAPE, 0), form_frame();
     CHECK(answer == -1);
     form_frame();
+    // Once it has gone the keyboard is back with what had it, or where the app put it meanwhile.
+    gs_ui_focus(ui, "page-before");
+    for (int i = 0; i < 3; i++) {
+        asking = true, form_frame(), form_frame();
+        if (i == 2) asking = false, gs_ui_focus(ui, "page-before");  // (taken away between frames, as by a shortcut)
+        else key(SDLK_ESCAPE, 0), form_frame();
+        if (i == 1) gs_ui_focus(ui, "kept");  // (as it is answered)
+        form_frame(), form_frame();
+        CHECK(gs_ui_focused(ui, i == 1 ? "kept" : "page-before"));
+    }
     gs_ui_focus(ui, NULL);
 }
 

@@ -1149,7 +1149,11 @@ bool gs_ui_key(gs_ui *ui, SDL_Keycode key, SDL_Keymod mods) {
     return false;
 }
 
-void gs_ui_focus(gs_ui *ui, const char *id) { set_focus(ui, id ? hash(id) : 0); }
+void gs_ui_focus(gs_ui *ui, const char *id) {
+    set_focus(ui, id ? hash(id) : 0);
+    // (under a modal, or as it goes, this is where the keyboard goes once it has gone, not to what had it before)
+    if (!ui->in_modal && (ui->modal_now || ui->modal_last)) ui->modal_focus = ui->focus;
+}
 bool gs_ui_focused(gs_ui *ui, const char *id) { return ui->focus == hash(id); }
 
 bool gs_ui_where(gs_ui *ui, const char *id, gs_rect *r) {
