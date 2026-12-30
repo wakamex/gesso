@@ -4,6 +4,7 @@
 
 #include "gs_http.h"
 #include "gs_json.h"
+#include "gs_sha256.h"
 #include "test.h"
 
 static bool count(void *user, const uint8_t *data, size_t len) {
@@ -53,6 +54,14 @@ void test_http(void) {
         CHECK(gs_http_exit_code(child, code) == 3);
         SDL_DestroyProcess(child);
     }
+    // A path with letters of several alphabets, which Windows' own C library takes for others.
+    char named[1200], hex[65] = "";
+    char *pref = SDL_GetPrefPath("gesso", "tests");
+    SDL_snprintf(named, sizeof named, "%sgesso-\xc8\x99\xd0\x96\xe6\xbc\xa2.bin", pref);
+    SDL_free(pref);
+    CHECK(SDL_SaveFile(named, "abc", 3) && gs_sha256_file(named, hex) && !strcmp(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    SDL_RemovePath(named);
+    CHECK(!gs_sha256_file(named, hex));
 #ifndef _WIN32
     // The progress hook, on a local file (WinHTTP has no file URLs): it hears the bytes arrive, and
     // giving up makes the request return 0.
@@ -71,6 +80,13 @@ void test_http(void) {
     if (!SDL_GetHintBoolean("GS_TEST_NETWORK", false)) return;
     size_t got = 0;
     SDL_AtomicInt stop = { 0 };
+
+    // A download to that path is there under that name.
+    CHECK(gs_http_fetch(&(gs_http_request){ .url = "https://httpbin.org/base64/YWJj", .to = named }, NULL, NULL) == 200);
+    char *saved = SDL_LoadFile(named, &len);
+    CHECK(saved && len == 3 && !strcmp(saved, "abc"));
+    SDL_free(saved);
+    SDL_RemovePath(named);
 
     // A POST with headers, read back from the echo.
     const char *headers[] = { "Authorization: Bearer secret-token", "Content-Type: application/x-www-form-urlencoded", NULL };

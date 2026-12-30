@@ -21,7 +21,7 @@ typedef struct {
     bool save_cookies;             // and the cookies the server sets saved back to it
     bool follow;                   // follow redirects
     bool compressed;               // accept a compressed response
-    const char *to;                // save the response's body to this file
+    const char *to;                // save the response's body to this file (its path in UTF-8, on Windows too)
     int timeout_ms;                // the whole request's limit (gs_http_fetch); 0 means 30 s
     // gs_http_fetch calls this as the body arrives, with the bytes received so far and the body's
     // whole length (-1 when the server does not say), and through libcurl also about once a second

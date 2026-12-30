@@ -84,12 +84,12 @@ static size_t body_length(const gs_http_request *r) { return r->body ? (r->body_
 
 // A growing buffer for a response body, or a file it is written to; with `request` set, its
 // progress hook hears of each addition (the backends without a progress callback of their own).
-typedef struct { FILE *file; char *data; size_t len, cap, received; bool failed; const gs_http_request *request; long long total; } sink;
+typedef struct { SDL_IOStream *file; char *data; size_t len, cap, received; bool failed; const gs_http_request *request; long long total; } sink;
 
 static bool sink_add(sink *s, const void *data, size_t n) {
     s->received += n;
     if (s->request && s->request->progress && !s->request->progress(s->request->progress_user, s->received, s->total)) return !(s->failed = true);
-    if (s->file) return s->failed = s->failed || fwrite(data, 1, n, s->file) != n, !s->failed;
+    if (s->file) return s->failed = s->failed || SDL_WriteIO(s->file, data, n) != n, !s->failed;
     if (s->len + n + 1 > s->cap) {
         size_t cap = (s->len + n + 1) * 2;
         char *grown = SDL_realloc(s->data, cap);
@@ -103,7 +103,7 @@ static bool sink_add(sink *s, const void *data, size_t n) {
 
 // Hands the body to the caller, or drops it; the status becomes 0 when the body could not be kept.
 static int sink_finish(sink *s, int status, char **body, size_t *len) {
-    if (s->file && fclose(s->file) != 0) s->failed = true;
+    if (s->file && !SDL_CloseIO(s->file)) s->failed = true;
     if (s->failed) status = 0;
     if (body && status) {
         *body = s->data ? s->data : SDL_strdup("");
@@ -234,7 +234,7 @@ static int fetch_with_curl(const gs_http_request *r, char **body, size_t *len) {
     SDL_Process *proc = start_curl(r, false, 0, r->follow);
     if (!proc) return 0;
     sink s = { .request = r, .total = -1 };
-    if (r->to && !(s.file = fopen(r->to, "wb"))) return SDL_KillProcess(proc, true), SDL_DestroyProcess(proc), 0;
+    if (r->to && !(s.file = SDL_IOFromFile(r->to, "wb"))) return SDL_KillProcess(proc, true), SDL_DestroyProcess(proc), 0;
     int status = read_curl(r, proc, r->follow, to_sink, &s, NULL);
     SDL_DestroyProcess(proc);
     return sink_finish(&s, status, body, len);
@@ -361,7 +361,7 @@ static int fetch_with_libcurl(const gs_http_request *r, char **body, size_t *len
         lib.easy_setopt(h, XFERINFOFUNCTION, report);
         lib.easy_setopt(h, XFERINFODATA, (void *)r);
     }
-    if (r->to && !(s.file = fopen(r->to, "wb"))) return 0;
+    if (r->to && !(s.file = SDL_IOFromFile(r->to, "wb"))) return 0;
     void *headers = common_options(h, r);
     header_sink hs = { .r = r, .follow = r->follow };
     if (r->header) lib.easy_setopt(h, HEADERFUNCTION, take_header), lib.easy_setopt(h, HEADERDATA, &hs);
@@ -459,7 +459,7 @@ static int fetch_with_winhttp(const gs_http_request *r, char **body, size_t *len
     SDL_free(wmethod);
     sink s_body = { .request = r, .total = -1 };
     int status = 0;
-    if (q && (!r->to || (s_body.file = fopen(r->to, "wb")))) {
+    if (q && (!r->to || (s_body.file = SDL_IOFromFile(r->to, "wb")))) {
         int total = r->timeout_ms ? r->timeout_ms : DEFAULT_TIMEOUT_MS;
         WinHttpSetTimeouts(q, CONNECT_TIMEOUT_MS, CONNECT_TIMEOUT_MS, total, total);
         DWORD policy = r->follow ? WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;

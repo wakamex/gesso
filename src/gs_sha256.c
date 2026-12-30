@@ -1,5 +1,6 @@
 #include "gs_sha256.h"
 
+#include <SDL3/SDL.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -68,14 +69,16 @@ void gs_sha256_hex(const uint8_t digest[32], char hex[65]) {
 }
 
 bool gs_sha256_file(const char *path, char hex[65]) {
-    FILE *f = fopen(path, "rb");
+    SDL_IOStream *f = SDL_IOFromFile(path, "rb");
     if (!f) return false;
     gs_sha256 s;
     gs_sha256_init(&s);
     uint8_t buf[65536];
     size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0) gs_sha256_update(&s, buf, n);
-    fclose(f);
+    while ((n = SDL_ReadIO(f, buf, sizeof buf)) > 0) gs_sha256_update(&s, buf, n);
+    bool whole = SDL_GetIOStatus(f) == SDL_IO_STATUS_EOF;
+    SDL_CloseIO(f);
+    if (!whole) return false;
     uint8_t d[32];
     gs_sha256_final(&s, d);
     gs_sha256_hex(d, hex);
