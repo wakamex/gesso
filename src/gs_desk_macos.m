@@ -63,3 +63,56 @@ void gs_desk_activate_native(void) {
         [NSApp activateIgnoringOtherApps:YES];
     }
 }
+
+// ---- Links of the app's own ----
+//
+// Launch Services keeps which bundle opens a scheme's links. The one from before a claim is kept in
+// the app's own defaults, written before the claim is made.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"  // (what replaces these calls answers later, on another thread)
+
+static NSString *handler_of(NSString *scheme) { return CFBridgingRelease(LSCopyDefaultHandlerForURLScheme((__bridge CFStringRef)scheme)); }
+
+// (macOS writes bundle identifiers in lowercase here)
+static bool same(NSString *a, NSString *b) { return a && b && [a caseInsensitiveCompare:b] == NSOrderedSame; }
+
+static NSString *another_app(NSString *scheme, NSString *mine) {
+    NSArray *all = CFBridgingRelease(LSCopyAllHandlersForURLScheme((__bridge CFStringRef)scheme));
+    for (NSString *app in all)
+        if (!same(app, mine)) return app;
+    return nil;
+}
+
+bool gs_desk_scheme_claim(const char *scheme, char *error, size_t error_size) {
+    @autoreleasepool {
+        NSString *name = @(scheme), *mine = NSBundle.mainBundle.bundleIdentifier, *key = [@"gesso link " stringByAppendingString:name];
+        if (!mine) return SDL_strlcpy(error, "only an app bundle can take links on macOS", error_size), false;
+        NSString *now = handler_of(name);
+        if (!same(now, mine)) {
+            [NSUserDefaults.standardUserDefaults setObject:now ? now : @"" forKey:key];
+            [NSUserDefaults.standardUserDefaults synchronize];
+            LSSetDefaultHandlerForURLScheme((__bridge CFStringRef)name, (__bridge CFStringRef)mine);
+        }
+        if (same(handler_of(name), mine)) return true;
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+        SDL_strlcpy(error, "macOS did not give the app these links: its bundle must declare the scheme", error_size);
+        return false;
+    }
+}
+
+bool gs_desk_scheme_release(const char *scheme) {
+    @autoreleasepool {
+        NSString *name = @(scheme), *mine = NSBundle.mainBundle.bundleIdentifier, *key = [@"gesso link " stringByAppendingString:name];
+        if (!mine) return true;
+        bool ok = true;
+        if (same(handler_of(name), mine)) {
+            // Without a claim on record, the links are this app's because macOS picked it: any other app that opens them goes first.
+            NSString *before = [NSUserDefaults.standardUserDefaults stringForKey:key];
+            if (!before.length) before = another_app(name, mine);
+            if (before.length) ok = LSSetDefaultHandlerForURLScheme((__bridge CFStringRef)name, (__bridge CFStringRef)before) == noErr;
+        }
+        if (ok) [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+        return ok;
+    }
+}
+#pragma clang diagnostic pop

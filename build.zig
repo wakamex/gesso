@@ -255,7 +255,7 @@ pub fn build(b: *std.Build) void {
     if (android) useNdk(webp, sdl_dep);
     mod.linkLibrary(webp);
     mod.addIncludePath(webp_src.path("src"));
-    if (target.result.os.tag == .windows) for ([_][]const u8{ "winhttp", "bcrypt", "crypt32", "shell32", "ole32" }) |l| mod.linkSystemLibrary(l, .{});
+    if (target.result.os.tag == .windows) for ([_][]const u8{ "winhttp", "bcrypt", "shlwapi", "crypt32", "shell32", "ole32" }) |l| mod.linkSystemLibrary(l, .{});
     // gs_desk, one implementation per system.
     mod.addCSourceFiles(.{ .root = b.path("src"), .files = &.{"gs_desk.c"}, .flags = flags });
     switch (target.result.os.tag) {
@@ -314,7 +314,7 @@ pub fn build(b: *std.Build) void {
 
     // zig build test: every module's checks (tests/), with the video modules' under -Dvideo.
     const tests = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
-    tests.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{ "main.c", "abr.c", "base64.c", "eta.c", "loopback.c", "ed25519.c", "gif.c", "hls.c", "http.c", "image.c", "json.c", "live.c", "desk.c", "media.c", "movie.c", "notify.c", "nowplaying.c", "oauth.c", "process.c", "secret.c", "sound.c", "stream.c", "text.c", "ui.c", "update.c", "voice.c" }, .flags = if (av != null) flags ++ &[_][]const u8{"-DGS_TEST_VIDEO"} else flags });
+    tests.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{ "main.c", "abr.c", "base64.c", "eta.c", "loopback.c", "ed25519.c", "gif.c", "hls.c", "http.c", "image.c", "json.c", "live.c", "desk.c", "media.c", "movie.c", "notify.c", "nowplaying.c", "oauth.c", "process.c", "scheme.c", "secret.c", "sound.c", "stream.c", "text.c", "ui.c", "update.c", "voice.c" }, .flags = if (av != null) flags ++ &[_][]const u8{"-DGS_TEST_VIDEO"} else flags });
     tests.addIncludePath(b.path("src"));
     if (av) |a| for (a.include) |dir| tests.addIncludePath(dir);
     useSdk(tests, macos_sdk);
@@ -429,6 +429,20 @@ pub fn build(b: *std.Build) void {
     benches.dependOn(&nowplaying_install.step);
     benches.dependOn(&gif_install.step);
     benches.dependOn(&overlay_install.step);
+
+    // zig build bench-scheme -- [SCHEME] [SECONDS]: a link of the program's own, opened and waited for.
+    const scheme_bench = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    scheme_bench.addCSourceFile(.{ .file = b.path("bench/scheme.c"), .flags = flags });
+    scheme_bench.addIncludePath(b.path("src"));
+    useSdk(scheme_bench, macos_sdk);
+    scheme_bench.linkLibrary(lib);
+    const scheme_exe = b.addExecutable(.{ .name = "bench-scheme", .root_module = scheme_bench });
+    const scheme_install = b.addInstallArtifact(scheme_exe, .{});
+    const scheme_run = b.addRunArtifact(scheme_exe);
+    scheme_run.step.dependOn(&scheme_install.step);
+    scheme_run.addPassthruArgs();
+    b.step("bench-scheme", "Take a scheme's links, open one and wait for it to arrive").dependOn(&scheme_run.step);
+    benches.dependOn(&scheme_install.step);
 
     // zig build bench-sound -- FILE: a sound file opened and played through by gs_sound, without a device.
     const sound_bench = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });

@@ -1,9 +1,14 @@
 // Linux: hotkeys through an X connection of gesso's own (libX11 is opened at run time, so an app
 // builds and starts without it), and the paste keystroke through the X server's test extension, or
-// under Wayland through wtype or ydotool.
+// under Wayland through wtype or ydotool. Links through the user's own mimeapps.list.
 #define _DEFAULT_SOURCE
 #include <SDL3/SDL.h>
+#include <limits.h>
 #include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "gs_desk.h"
 
@@ -328,4 +333,171 @@ void gs_desk_overlay_native(SDL_Window *win) {
     if (!display || !window || !x_load()) return;
     unsigned long all = 0xFFFFFFFFul, desktop = X.intern_atom(display, "_NET_WM_DESKTOP", 0);
     X.change_property(display, window, desktop, 6 /* CARDINAL */, 32, 0 /* replace */, (const unsigned char *)&all, 1);
+}
+
+// ---- Links of the app's own ----
+//
+// The line "x-scheme-handler/SCHEME=APP.desktop" under [Default Applications] in the user's
+// mimeapps.list says what opens the links. A claim writes a desktop file for this program, which also
+// keeps the line that was there, and then puts its own line in that place.
+
+typedef struct {
+    char path[1024];     // the mimeapps.list
+    char *text;          // what it holds, "" for a file not there yet
+    size_t at, end;      // the scheme's line, or where it would go (at == end)
+    char desktop[100];   // the claim's desktop file, its name
+    char entry[1200];    // and its path
+    char *claim;         // and what it holds, or NULL
+} handlers;
+
+static void close_handlers(handlers *h) { SDL_free(h->text), SDL_free(h->claim); }
+
+// Finds a key's line in a group of a desktop-style file. When it has none, at == end is the start of
+// the group's first line, or the text's end with false returned when there is no such group.
+static bool find_line(const char *text, const char *group, const char *key, size_t *at, size_t *end) {
+    bool inside = false, seen = false;
+    size_t key_len = SDL_strlen(key), group_len = SDL_strlen(group);
+    *at = *end = SDL_strlen(text);
+    for (const char *line = text; *line;) {
+        size_t n = strcspn(line, "\n");
+        const char *next = line + n + (line[n] == '\n');
+        if (*line == '[') {
+            inside = !SDL_strncmp(line, group, group_len);
+            if (inside && !seen) seen = true, *at = *end = (size_t)(next - text);
+        } else if (inside && !SDL_strncmp(line, key, key_len) && line[key_len + strspn(line + key_len, " ")] == '=') {
+            *at = (size_t)(line - text), *end = *at + n;
+            return true;
+        }
+        line = next;
+    }
+    return seen;
+}
+
+// A desktop's own list ("gnome-mimeapps.list") goes before the common one, so the one that has a line
+// for the scheme is the one to change. False when a file is there and cannot be read.
+static bool open_handlers(const char *scheme, handlers *h) {
+    SDL_zerop(h);
+    const char *home = SDL_getenv("HOME"), *config = SDL_getenv("XDG_CONFIG_HOME"), *data = SDL_getenv("XDG_DATA_HOME"), *desktops = SDL_getenv("XDG_CURRENT_DESKTOP");
+    char dir[900], key[100];
+    if (!home && (!config || !data)) return false;
+    SDL_snprintf(key, sizeof key, "x-scheme-handler/%s", scheme);
+    SDL_snprintf(h->desktop, sizeof h->desktop, "gesso-link-%s.desktop", scheme);
+    if (data && *data) SDL_snprintf(h->entry, sizeof h->entry, "%s/applications/%s", data, h->desktop);
+    else SDL_snprintf(h->entry, sizeof h->entry, "%s/.local/share/applications/%s", home, h->desktop);
+    if (config && *config) SDL_strlcpy(dir, config, sizeof dir);
+    else SDL_snprintf(dir, sizeof dir, "%s/.config", home);
+    h->claim = SDL_LoadFile(h->entry, NULL);
+    for (const char *d = desktops ? desktops : ""; ; d += strspn(d, ":")) {
+        int n = (int)strcspn(d, ":");
+        char name[64];
+        SDL_snprintf(name, sizeof name, "%.*s%s", n, d, n ? "-" : "");
+        SDL_strlwr(name);
+        SDL_snprintf(h->path, sizeof h->path, "%s/%smimeapps.list", dir, name);
+        h->text = SDL_LoadFile(h->path, NULL);
+        if (!h->text && !access(h->path, F_OK)) return close_handlers(h), false;
+        if (!h->text) h->text = SDL_strdup("");
+        find_line(h->text, "[Default Applications]", key, &h->at, &h->end);
+        if (!n || h->at < h->end) return true;
+        SDL_free(h->text), h->text = NULL;
+        d += n;
+    }
+}
+
+// Whether the line names a claim's desktop file, this program's or another's on gesso.
+static bool claim_stands(const handlers *h) {
+    const char *value = h->at < h->end ? SDL_strchr(h->text + h->at, '=') + 1 : "";
+    return !SDL_strncmp(value + strspn(value, " "), h->desktop, SDL_strlen(h->desktop));
+}
+
+// A key's value in the claim's desktop file, "" for none. SDL_free it.
+static char *claim_value(const handlers *h, const char *key) {
+    size_t at = 0, end = 0;
+    if (h->claim) find_line(h->claim, "[Desktop Entry]", key, &at, &end);
+    size_t skip = at < end ? SDL_strlen(key) + 1 : 0;
+    return SDL_strndup(at < end ? h->claim + at + skip : "", end - at - skip);
+}
+
+// Replaces a file whole, keeping who may read it, and following a link to where the file is kept.
+static bool replace_file(const char *path, const char *text) {
+    char real[PATH_MAX], next[PATH_MAX + 8];
+    struct stat st;
+    if (!realpath(path, real)) SDL_strlcpy(real, path, sizeof real);
+    SDL_snprintf(next, sizeof next, "%s.gesso", real);
+    bool there = !stat(real, &st);
+    if (SDL_SaveFile(next, text, SDL_strlen(text)) && (!there || !chmod(next, st.st_mode & 07777)) && !rename(next, real)) return true;
+    unlink(next);
+    return false;
+}
+
+// Puts `line` where the scheme's line is or would go; "" takes the line out.
+static bool put_line(const handlers *h, const char *line) {
+    const char *after = h->text + h->end;
+    char *text = NULL;
+    bool there = h->at < h->end, group = there || h->at < SDL_strlen(h->text) || SDL_strstr(h->text, "[Default Applications]");
+    if (there && !*line && *after == '\n') after++;
+    bool open_end = h->at && h->text[h->at - 1] != '\n';  // (the text before does not end its line)
+    if (SDL_asprintf(&text, "%.*s%s%s%s%s%s", (int)h->at, h->text, open_end ? "\n" : "", group ? "" : "[Default Applications]\n", line, there || !*line ? "" : "\n", after) < 0) return false;
+    bool ok = replace_file(h->path, text);
+    SDL_free(text);
+    return ok;
+}
+
+// This program as a desktop file's Exec line starts it: quoted only when it must be, since xdg-open
+// takes the quotes for part of the name.
+static bool own_exec(char *out, size_t size) {
+    char exe[1024];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n <= 0) return false;
+    exe[n] = 0;
+    bool quoted = exe[strcspn(exe, " \t\"'\\><~|&;$*?#()`")] != 0;
+    size_t k = 0;
+    if (quoted) out[k++] = '"';
+    for (const char *p = exe; *p && k + 8 < size; p++) {
+        // (the quotes' escape, whose backslash the file's own escapes double)
+        if (*p == '\\') k += SDL_strlcpy(out + k, "\\\\\\", size - k);
+        else if (*p == '"' || *p == '`' || *p == '$') k += SDL_strlcpy(out + k, "\\\\", size - k);
+        else if (*p == '%') out[k++] = '%';
+        out[k++] = *p;
+    }
+    SDL_strlcpy(out + k, quoted ? "\" %u" : " %u", size - k);
+    return true;
+}
+
+bool gs_desk_scheme_release(const char *scheme) {
+    handlers h;
+    char mine[4200];
+    if (!own_exec(mine, sizeof mine) || !open_handlers(scheme, &h)) return false;
+    bool ok = true, stands = claim_stands(&h);
+    char *exec = claim_value(&h, "Exec");
+    if (!stands || !*exec || !SDL_strcmp(exec, mine)) {  // (one that does not stand was cut short, or another program has the links)
+        char *before = claim_value(&h, "X-Gesso-Before");
+        ok = !stands || put_line(&h, before);
+        if (ok) unlink(h.entry);
+        SDL_free(before);
+    }
+    SDL_free(exec);
+    close_handlers(&h);
+    return ok;
+}
+
+bool gs_desk_scheme_claim(const char *scheme, char *error, size_t error_size) {
+    handlers h;
+    char mine[4200], line[220];
+    SDL_strlcpy(error, "the desktop's list of apps could not be changed", error_size);
+    if (!own_exec(mine, sizeof mine) || !open_handlers(scheme, &h)) return false;
+    char *before = claim_stands(&h) ? claim_value(&h, "X-Gesso-Before") : SDL_strndup(h.text + h.at, h.end - h.at), *entry = NULL;
+    const char *name = SDL_GetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING);
+    for (int i = 0; i < 2; i++) {  // the folders
+        char dir[1200];
+        SDL_strlcpy(dir, i ? h.path : h.entry, sizeof dir);
+        *SDL_strrchr(dir, '/') = 0;
+        SDL_CreateDirectory(dir);
+    }
+    SDL_snprintf(line, sizeof line, "x-scheme-handler/%s=%s", scheme, h.desktop);
+    bool ok = SDL_asprintf(&entry, "[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nNoDisplay=true\nMimeType=x-scheme-handler/%s;\nX-Gesso-Before=%s\n",
+                           name, mine, scheme, before) >= 0 && replace_file(h.entry, entry) && put_line(&h, line);
+    SDL_free(before), SDL_free(entry);
+    close_handlers(&h);
+    if (ok) error[0] = 0;
+    return ok;
 }

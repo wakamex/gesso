@@ -1,5 +1,6 @@
 #include "gs_desk.h"
 #include <SDL3/SDL.h>
+#include <string.h>
 
 static const struct { const char *name; int mod; const char *mac, *windows, *linux_; } MODS[] = {
     { "commandorcontrol", 0, "Cmd", "Ctrl", "Ctrl" }, { "cmdorctrl", 0, "Cmd", "Ctrl", "Ctrl" },
@@ -132,3 +133,23 @@ void gs_window_activate(SDL_Window *win) {
 #endif
     SDL_RaiseWindow(win);
 }
+
+// ---- Links of the app's own ----
+
+bool gs_desk_scheme_claim(const char *scheme, char *error, size_t error_size);  // each system's part
+bool gs_desk_scheme_release(const char *scheme);
+
+// A scheme as RFC 3986 has it, in lowercase, and short: it becomes part of a file's and a key's name.
+static bool scheme_valid(const char *s) {
+    size_t n = SDL_strlen(s);
+    return n && n <= 64 && s[0] >= 'a' && s[0] <= 'z' && strspn(s, "abcdefghijklmnopqrstuvwxyz0123456789+-.") == n;
+}
+
+bool gs_scheme_claim(const char *scheme, char *error, size_t error_size) {
+    error[0] = 0;
+    if (scheme_valid(scheme)) return gs_desk_scheme_claim(scheme, error, error_size);
+    SDL_snprintf(error, error_size, "\"%s\" is not a scheme for links", scheme);
+    return false;
+}
+
+bool gs_scheme_release(const char *scheme) { return scheme_valid(scheme) && gs_desk_scheme_release(scheme); }

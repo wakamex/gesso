@@ -47,3 +47,10 @@ bool gs_clipboard_restore(gs_clip *s) {
 }
 
 void gs_desk_overlay_native(SDL_Window *win) {}
+
+bool gs_desk_scheme_claim(const char *scheme, char *error, size_t error_size) {
+    SDL_strlcpy(error, "on Android an app declares its links in its manifest", error_size);
+    return false;
+}
+
+bool gs_desk_scheme_release(const char *scheme) { return true; }

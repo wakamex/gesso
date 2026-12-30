@@ -16,6 +16,8 @@
 #   -u KEY=TEXT     a usage string macOS shows when the app first asks for something, such as
 #                   NSMicrophoneUsageDescription="Records while you dictate." (may repeat). A bare
 #                   executable cannot ask at all: the question needs a bundle with the string.
+#   -l SCHEME       a scheme of links the app opens, such as example for example://... (may repeat),
+#                   which gs_scheme_claim needs
 #   -b              a background app: no Dock icon and no menu bar, for an app that lives in the
 #                   tray (LSUIElement). With SDL, also set SDL_HINT_MAC_BACKGROUND_APP to "1"
 #                   before SDL_Init, or SDL shows the app in the Dock itself.
@@ -25,19 +27,20 @@
 #                   Accessibility) under its signature, so an ad hoc signed build loses its grants
 #                   with every build and one signed with a named certificate keeps them.
 set -eu
-name= exe= id= version= out= icon= identity=- background= minimum=13.0 resources= usage=
-while getopts n:e:i:v:o:c:r:u:bm:s: opt; do
+name= exe= id= version= out= icon= identity=- background= minimum=13.0 resources= usage= links=
+while getopts n:e:i:v:o:c:r:u:l:bm:s: opt; do
     case $opt in
     n) name=$OPTARG ;; e) exe=$OPTARG ;; i) id=$OPTARG ;; v) version=$OPTARG ;; o) out=$OPTARG ;; c) icon=$OPTARG ;;
     r) resources="$resources$OPTARG
 " ;;
     u) usage="$usage$OPTARG
 " ;;
+    l) links="$links<string>$OPTARG</string>" ;;
     b) background=1 ;; m) minimum=$OPTARG ;; s) identity=$OPTARG ;;
-    *) sed -n '2,29p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,31p' "$0" >&2; exit 2 ;;
     esac
 done
-if [ -z "$name" ] || [ -z "$exe" ] || [ -z "$id" ] || [ -z "$version" ]; then sed -n '2,29p' "$0" >&2; exit 2; fi
+if [ -z "$name" ] || [ -z "$exe" ] || [ -z "$id" ] || [ -z "$version" ]; then sed -n '2,31p' "$0" >&2; exit 2; fi
 [ -n "$out" ] || out=$(dirname "$exe")
 app=$out/$name.app
 program=$(basename "$exe")
@@ -83,6 +86,7 @@ PLIST
     printf '%s' "$usage" | while IFS= read -r pair; do
         [ -z "$pair" ] || echo "    <key>$(escape "${pair%%=*}")</key><string>$(escape "${pair#*=}")</string>"
     done
+    [ -z "$links" ] || echo "    <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>$(escape "$id")</string><key>CFBundleURLSchemes</key><array>$links</array></dict></array>"
     printf '</dict>\n</plist>\n'
 } > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist" >/dev/null

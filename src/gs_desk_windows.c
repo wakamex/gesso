@@ -1,7 +1,8 @@
 // Windows: RegisterHotKey on a thread with a message queue of its own, SendInput for the paste
-// keystroke, and a named pipe for the one running instance.
+// keystroke, a named pipe for the one running instance, and the user's own registry for links.
 #include <SDL3/SDL.h>
 #include <windows.h>
+#include <shlwapi.h>
 #include "gs_desk.h"
 
 // ---- Hotkeys ----
@@ -250,3 +251,121 @@ bool gs_clipboard_restore(gs_clip *s) {
 // ---- An overlay window ----
 
 void gs_desk_overlay_native(SDL_Window *win) {}  // (SDL's flags are all Windows offers: no call puts a window on every virtual desktop)
+
+// ---- Links of the app's own ----
+//
+// HKCU\Software\Classes\SCHEME says what opens the links for this user, over what the computer's own
+// Classes say. A claim renames that key to SCHEME.gesso-before, whole, and puts one of its own in
+// place, made beforehand under a third name, so there is no moment at which a crash loses the old one.
+// The claim's key carries its command a second time as "gesso claim": where the two differ, another
+// program has written its own command into the key.
+
+typedef struct { WCHAR key[100], before[120], next[120]; } scheme_keys;
+
+static scheme_keys keys_of(const char *scheme) {
+    scheme_keys k;
+    WCHAR name[65];
+    MultiByteToWideChar(CP_UTF8, 0, scheme, -1, name, SDL_arraysize(name));
+    SDL_swprintf(k.key, SDL_arraysize(k.key), L"%ls", name);
+    SDL_swprintf(k.before, SDL_arraysize(k.before), L"%ls.gesso-before", name);
+    SDL_swprintf(k.next, SDL_arraysize(k.next), L"%ls.gesso-next", name);
+    return k;
+}
+
+static HKEY open_classes(void) {
+    HKEY classes = NULL;
+    return RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &classes, NULL) == ERROR_SUCCESS ? classes : NULL;
+}
+
+static bool key_exists(HKEY classes, const WCHAR *name) {
+    HKEY key;
+    if (RegOpenKeyExW(classes, name, 0, KEY_READ, &key) != ERROR_SUCCESS) return false;
+    RegCloseKey(key);
+    return true;
+}
+
+static bool delete_key(HKEY classes, const WCHAR *name) {
+    LSTATUS status = RegDeleteTreeW(classes, name);
+    return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND;
+}
+
+// A text value under a key of Classes, "" when there is none or it is longer than any command of gesso's.
+#define TEXT_ROOM 1200
+static void read_text(HKEY classes, const WCHAR *key, const WCHAR *below, const WCHAR *value, WCHAR out[TEXT_ROOM]) {
+    WCHAR path[160];
+    DWORD size = TEXT_ROOM * sizeof *out;
+    SDL_swprintf(path, SDL_arraysize(path), L"%ls%ls", key, below);
+    if (RegGetValueW(classes, path, value, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, out, &size) != ERROR_SUCCESS) out[0] = 0;
+}
+
+static bool write_text(HKEY classes, const WCHAR *key, const WCHAR *below, const WCHAR *value, const WCHAR *text) {
+    WCHAR path[160];
+    SDL_swprintf(path, SDL_arraysize(path), L"%ls%ls", key, below);
+    return RegSetKeyValueW(classes, path, value, REG_SZ, text, (DWORD)((SDL_wcslen(text) + 1) * sizeof *text)) == ERROR_SUCCESS;
+}
+
+static bool own_command(WCHAR out[TEXT_ROOM]) {
+    WCHAR exe[1024];
+    DWORD n = GetModuleFileNameW(NULL, exe, SDL_arraysize(exe));
+    if (!n || n == SDL_arraysize(exe)) return false;
+    SDL_swprintf(out, TEXT_ROOM, L"\"%ls\" \"%%1\"", exe);
+    return true;
+}
+
+// Whether a claim (this program's or another's on gesso) stands, with the command that opens the
+// links now. What is left of one that does not, cut short or written over, is cleared up.
+static bool claim_stands(HKEY classes, const scheme_keys *k, WCHAR command[TEXT_ROOM]) {
+    WCHAR claim[TEXT_ROOM], old[TEXT_ROOM];
+    delete_key(classes, k->next);
+    read_text(classes, k->key, L"\\shell\\open\\command", NULL, command);
+    read_text(classes, k->key, L"", L"gesso claim", claim);
+    if (claim[0] && !SDL_wcscmp(claim, command)) return true;
+    if (key_exists(classes, k->before)) {
+        read_text(classes, k->before, L"\\shell\\open\\command", NULL, old);
+        // The old key comes back when nothing is in its place, or when its own program has written its
+        // command again; a third program's stays, and the old key is out of date.
+        if (key_exists(classes, k->key) && SDL_wcscmp(old, command)) delete_key(classes, k->before);
+        else if (delete_key(classes, k->key)) RegRenameKey(classes, k->before, k->key);
+    }
+    RegDeleteKeyValueW(classes, k->key, L"gesso claim");
+    return false;
+}
+
+bool gs_desk_scheme_release(const char *scheme) {
+    scheme_keys k = keys_of(scheme);
+    WCHAR mine[TEXT_ROOM], now[TEXT_ROOM];
+    HKEY classes = open_classes();
+    if (!classes) return false;
+    bool ok = own_command(mine);
+    if (ok && claim_stands(classes, &k, now) && !SDL_wcscmp(now, mine)) {
+        ok = RegRenameKey(classes, k.key, k.next) == ERROR_SUCCESS;
+        if (ok && key_exists(classes, k.before)) ok = RegRenameKey(classes, k.before, k.key) == ERROR_SUCCESS;
+        if (ok) delete_key(classes, k.next);
+    }
+    RegCloseKey(classes);
+    return ok;
+}
+
+bool gs_desk_scheme_claim(const char *scheme, char *error, size_t error_size) {
+    scheme_keys k = keys_of(scheme);
+    WCHAR mine[TEXT_ROOM], now[TEXT_ROOM], about[80];
+    HKEY classes = open_classes();
+    bool ok = classes && own_command(mine);
+    if (ok) {
+        bool stood = claim_stands(classes, &k, now);  // (then what was there before it is kept already)
+        SDL_swprintf(about, SDL_arraysize(about), L"URL:%ls", k.key);
+        ok = write_text(classes, k.next, L"", NULL, about) && write_text(classes, k.next, L"", L"URL Protocol", L"") &&
+             write_text(classes, k.next, L"\\shell\\open\\command", NULL, mine) && write_text(classes, k.next, L"", L"gesso claim", mine);
+        if (ok) ok = stood ? delete_key(classes, k.key) : !key_exists(classes, k.key) || RegRenameKey(classes, k.key, k.before) == ERROR_SUCCESS;
+        if (ok) ok = RegRenameKey(classes, k.next, k.key) == ERROR_SUCCESS;
+        if (!ok) claim_stands(classes, &k, now);  // (puts the old key back)
+    }
+    if (classes) RegCloseKey(classes);
+    if (!ok) return SDL_strlcpy(error, "Windows did not let the links be registered", error_size), false;
+    // What the user chose in Windows' settings goes before any of this.
+    DWORD n = TEXT_ROOM;
+    if (SUCCEEDED(AssocQueryStringW(ASSOCF_IS_PROTOCOL, ASSOCSTR_COMMAND, k.key, L"open", now, &n)) && !SDL_wcscasecmp(now, mine)) return true;
+    gs_desk_scheme_release(scheme);
+    SDL_strlcpy(error, "Windows opens these links with the app chosen in its settings", error_size);
+    return false;
+}

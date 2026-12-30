@@ -1,7 +1,7 @@
 // What an app does to the desktop around it: global hotkeys, a paste keystroke into whichever app
 // has the keyboard, the clipboard's whole contents put aside and put back, a window that floats
-// over everything without taking the keyboard, and being the one running instance. For a tray app that acts on other apps (a dictation tool, a clipboard manager,
-// a launcher). Windows, macOS and Linux each have an implementation (gs_desk_windows.c,
+// over everything without taking the keyboard, being the one running instance, and links of the app's
+// own. For a tray app that acts on other apps (a dictation tool, a clipboard manager, a launcher). Windows, macOS and Linux each have an implementation (gs_desk_windows.c,
 // gs_desk_macos.c and gs_desk_macos.m, gs_desk_linux.c; the instance socket of the last two is in
 // gs_desk_unix.c). On Android (gs_desk_android.c, with the same instance socket) only the clipboard's
 // text and the one instance work: hotkeys and the paste keystroke fail with a reason. On Linux the
@@ -113,3 +113,28 @@ void gs_window_activate(SDL_Window *win);
 bool gs_instance_acquire(const char *data_dir, void (*on_args)(int argc, char **argv));
 // Hands the arguments to the running instance. False when there is none.
 bool gs_instance_forward(const char *data_dir, int argc, char **argv);
+
+// ---- Links of the app's own ----
+
+// Has links of a scheme ("example" for example://...) open this program for the current user, in place
+// of what opened them until now, which is kept and comes back with gs_scheme_release. For a sign-in
+// that ends on such a link (gs_oauth.h), even one whose scheme belongs to another program. Any web
+// page can open the link, so check what it carries before acting on it.
+//
+// On Windows and Linux the link starts the program again with the link as its one argument, for
+// gs_instance_forward to hand to the running one. Windows adds a slash after the link's host
+// ("example://callback/?a=b"). On Linux under a desktop xdg-open does not know, a program whose path
+// has a space in it is not started, by xdg-open's own limits. On macOS it reaches the running app, or starts it,
+// and arrives as an SDL_EVENT_DROP_FILE whose data is the link. The app there must be a bundle that
+// declares the scheme (tools/bundle-macos.sh -l), and since macOS may pick any app that declares one,
+// installing it can be enough to take the links from another app: call gs_scheme_release when the app starts.
+//
+// False with `error` set when the system goes on opening the links with something else, as Windows
+// does once the user has chosen an app for them in its settings, and on Android, where a scheme is
+// declared in the app's manifest.
+bool gs_scheme_claim(const char *scheme, char *error, size_t error_size);
+// Gives the links back to what opened them before the claim, or to nothing when nothing did. What was
+// there is kept by the system, not in memory, so after a crash the next run gives it back: call this
+// when the app starts. It does nothing when this program holds no claim, and leaves the links alone
+// when another program has taken them since. False when the system refused, with the claim still held.
+bool gs_scheme_release(const char *scheme);
