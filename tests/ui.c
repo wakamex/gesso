@@ -801,6 +801,23 @@ static void test_ui_zoom(SDL_Renderer *r) {
     gs_ui_begin(ui), gs_ui_end(ui);
 }
 
+// `dim` fades what is drawn disabled, and nothing drawn enabled.
+static void test_ui_dim(SDL_Renderer *r) {
+    SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+    SDL_RenderClear(r);
+    gs_ui_begin(ui);
+    for (int i = 0; i < 4; i++) {
+        gs_ui_disable(ui, i & 1, i & 2);
+        gs_ui_fill(ui, (gs_rect){ 20.0f * i, 0, 10, 10 }, (SDL_FColor){ 1, 1, 1, 1 });
+    }
+    gs_ui_end(ui);
+    SDL_Surface *s = SDL_RenderReadPixels(r, NULL);
+    Uint8 red[4] = { 0 }, g, b;
+    for (int i = 0; s && i < 4; i++) SDL_ReadSurfacePixel(s, 20 * i + 5, 5, &red[i], &g, &b, NULL);
+    SDL_DestroySurface(s);
+    CHECK(red[0] == 255 && red[1] == 255 && red[2] == 255 && red[3] > 50 && red[3] < 200);
+}
+
 static void test_ui_windows(SDL_Window *first, gs_fontset *fs) {
     SDL_Window *second = offscreen_window(200, 100);
     SDL_Renderer *r2 = second ? SDL_CreateRenderer(second, NULL) : NULL;
@@ -1468,6 +1485,7 @@ void test_ui(void) {
     test_ui_list_search();
     test_ui_draw(r);
     test_ui_zoom(r);
+    test_ui_dim(r);
     test_ui_touch();
     test_ui_text_input(w);
     test_ui_styled();

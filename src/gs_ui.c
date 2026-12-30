@@ -1164,7 +1164,7 @@ bool gs_ui_where(gs_ui *ui, const char *id, gs_rect *r) {
     return false;
 }
 
-void gs_ui_disable(gs_ui *ui, bool disabled, bool dim) { ui->disabled = disabled, ui->dim = dim; }
+void gs_ui_disable(gs_ui *ui, bool disabled, bool dim) { ui->disabled = disabled, ui->dim = disabled && dim; }
 
 // Enters a control into the Tab order. True when it has the keyboard.
 static bool stop_at(gs_ui *ui, uint32_t h, gs_rect r) {

@@ -260,7 +260,7 @@ void gs_ui_focus_mark(gs_ui *ui, gs_rect r, const char *id, float radius);
 // by clicking its controls by name, and for an app that points at one (a coach mark, a scroll to it).
 bool gs_ui_where(gs_ui *ui, const char *id, gs_rect *r);
 // Controls drawn while disabled are shown and take no pointer or keys, and Tab passes them by; with
-// `dim` they are faded too. It lasts until it is set again or the frame ends.
+// `dim` they are faded too, and only then: gs_ui_disable(ui, !ready, true) fades nothing once ready. It lasts until it is set again or the frame ends.
 void gs_ui_disable(gs_ui *ui, bool disabled, bool dim);
 
 // ---- Widgets ----
