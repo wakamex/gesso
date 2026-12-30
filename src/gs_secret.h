@@ -27,3 +27,8 @@ bool gs_secret_protected(void);
 // A file only the user can read, written plainly on every system: for a short-lived copy a child
 // process must read, such as a cookie file for curl.
 bool gs_secret_write_private(const char *path, const void *data, size_t len);
+
+// Fills `out` with bytes nobody can guess, from the system's generator for keys, for a new key or a
+// token (gs_rand.h's generators repeat themselves from their seed and are for pictures and sound).
+// False when the system has none to give: do without the key rather than use `out`.
+bool gs_secret_random(void *out, size_t n);

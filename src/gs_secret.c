@@ -9,8 +9,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <dpapi.h>
+#include <bcrypt.h>
 #else
 #include <fcntl.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -21,6 +23,18 @@
 static _Thread_local bool protected_last;
 
 bool gs_secret_protected(void) { return protected_last; }
+
+bool gs_secret_random(void *out, size_t n) {
+#ifdef _WIN32
+    return n <= ULONG_MAX && BCryptGenRandom(NULL, out, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0;
+#else
+    for (size_t at = 0, k; at < n; at += k) {
+        k = n - at < 256 ? n - at : 256;  // (the most getentropy gives at once)
+        if (getentropy((char *)out + at, k)) return false;
+    }
+    return true;
+#endif
+}
 
 // ---- The system's place for secrets, where there is one besides an encrypted file ----
 //

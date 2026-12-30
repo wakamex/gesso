@@ -7,6 +7,7 @@ const char *test_streams;  // tests/streams, from the command line
 
 static const struct { const char *name; void (*run)(void); } tests[] = {
     { "gs_abr", test_abr },
+    { "gs_base64", test_base64 },
     { "gs_desk", test_desk },
     { "gs_ed25519", test_ed25519 },
     { "gs_eta", test_eta },
@@ -44,9 +45,17 @@ static const char *absolute(const char *path) {
     return out;
 }
 
+// Every test, or only those named after the streams folder ("gesso-tests tests/streams gs_ui gs_text").
+static bool wanted(const char *name, int argc, char **argv) {
+    for (int i = 2; i < argc; i++)
+        if (!SDL_strcmp(name, argv[i])) return true;
+    return argc <= 2;
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) test_streams = absolute(argv[1]);
     for (size_t i = 0; i < sizeof tests / sizeof *tests; i++) {
+        if (!wanted(tests[i].name, argc, argv)) continue;
         int before = test_failures;
         tests[i].run();
         printf("%-12s %s\n", tests[i].name, test_failures == before ? "ok" : "FAILED");

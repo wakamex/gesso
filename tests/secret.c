@@ -53,4 +53,9 @@ void test_secret(void) {
 #endif
     gs_secret_erase(path);
     CHECK(gs_secret_load(path, &n) == NULL);
+
+    // Random bytes fill the whole of what is asked for, past the 256 a system gives at once, and differ each time.
+    unsigned char a[600] = { 0 }, b[600] = { 0 }, none[32] = { 0 };
+    CHECK(gs_secret_random(a, sizeof a) && gs_secret_random(b, sizeof b) && memcmp(a, b, sizeof a));
+    for (size_t i = 0; i + sizeof none <= sizeof a; i += 8) CHECK(memcmp(a + i, none, sizeof none));
 }

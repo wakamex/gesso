@@ -17,6 +17,7 @@ extern int test_failures;
 
 // The tests, one per module (tests/<module>.c).
 void test_abr(void);
+void test_base64(void);
 void test_eta(void);
 void test_ed25519(void);
 void test_update(void);
