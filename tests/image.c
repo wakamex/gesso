@@ -22,10 +22,8 @@ static float channel(SDL_Surface *s, int x, int y, int which) {
     return SDL_ReadSurfacePixel(s, x, y, &c[0], &c[1], &c[2], &c[3]) ? c[which] / 255.0f : -1;
 }
 
-#ifndef _WIN32
 static SDL_Mutex *hold;
 static void held(void *user) { SDL_LockMutex(hold), SDL_UnlockMutex(hold); }
-#endif
 
 static bool sized_so(SDL_Texture *t, int w, int h) {
     float tw = 0, th = 0;
@@ -47,8 +45,12 @@ static void test_image_sizes(SDL_Renderer *r, bytes png) {
     gs_jobs *jobs = gs_jobs_new(2);
     gs_images *im = gs_images_new(r, jobs, 8 << 20);
     CHECK(gs_images_put(im, "p", png.p, png.n));
-    CHECK(gs_images_get(im, "p", 30, 20) == NULL);  // decoded on a worker first
+    SDL_LockMutex(hold = SDL_CreateMutex());
+    gs_jobs_add(jobs, held, NULL), gs_jobs_add(jobs, held, NULL);  // (both workers kept busy)
+    for (int i = 0; i < 3; i++) CHECK(gs_images_get(im, "p", 30, 20) == NULL && gs_images_end_frame(im));  // decoded on a worker first, and frames asked for until then
+    SDL_UnlockMutex(hold);
     gs_jobs_wait(jobs);
+    SDL_DestroyMutex(hold);
     CHECK(gs_images_end_frame(im) && gs_images_decodes(im) == 1);
     // A second size is drawn from the first until it is there, and then both cost nothing.
     CHECK(sized_so(gs_images_get(im, "p", 30, 20), 30, 20) && sized_so(gs_images_get(im, "p", 12, 12), 30, 20));
@@ -72,7 +74,8 @@ static void test_image_sizes(SDL_Renderer *r, bytes png) {
         CHECK(again);
         SDL_Delay(5);
     }
-    CHECK(frames > 5 && frames < 400 && gs_images_decodes(im) == 3 && !gs_images_end_frame(im));
+    gs_images_end_frame(im);  // (which may still say that it came)
+    CHECK(frames > 5 && frames < 400 && gs_images_decodes(im) == 3 && sized_so(gs_images_get(im, "p", 80, 40), 80, 40) && !gs_images_end_frame(im));
     // More sizes at once than there are places: those without one are drawn from another, and nothing is
     // made again and again, in whichever order they are drawn.
     for (int i = 0; i < 80; i++) {

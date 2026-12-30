@@ -36,8 +36,8 @@ bool gs_images_size(gs_images *im, const char *url, int *w, int *h);
 // get the texture's size.
 SDL_Texture *gs_images_full(gs_images *im, const char *url, int *w, int *h);
 // Frees textures not drawn lately; call once a frame. True when an image finished loading since the
-// last call, or was drawn from a texture of another size that is to be replaced, so an app that draws
-// only on change knows to draw again.
+// last call, is being decoded, or was drawn from a texture of another size that is to be replaced, so an
+// app that draws only on change knows to draw again.
 bool gs_images_end_frame(gs_images *im);
 size_t gs_images_bytes(const gs_images *im);  // compressed bytes held
 int gs_images_decodes(gs_images *im);         // how often a file has been decoded so far, to measure by

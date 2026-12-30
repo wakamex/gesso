@@ -431,8 +431,9 @@ bool gs_images_end_frame(gs_images *im) {
             if (only_wanted ? s->used < im->frame : s->w && !s->taken && s->used + TEXTURE_FRAMES < im->frame) {
                 if (s->texture) SDL_DestroyTexture(s->texture);
                 free(s->px), *s = (sized){ 0 };
-            } else if (only_wanted && it->state == READY && !it->decoding) unsettled = true;
+            } else if (only_wanted && it->state == READY) unsettled = true;
         }
+        unsettled |= it->decoding && it->used == im->frame;  // (nothing else wakes an app that waits for events)
         if (it->full && it->full_used + TEXTURE_FRAMES < im->frame) SDL_DestroyTexture(it->full), it->full = NULL;
     }
     im->frame++;
