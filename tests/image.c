@@ -22,6 +22,102 @@ static float channel(SDL_Surface *s, int x, int y, int which) {
     return SDL_ReadSurfacePixel(s, x, y, &c[0], &c[1], &c[2], &c[3]) ? c[which] / 255.0f : -1;
 }
 
+#ifndef _WIN32
+static SDL_Mutex *hold;
+static void held(void *user) { SDL_LockMutex(hold), SDL_UnlockMutex(hold); }
+#endif
+
+static bool sized_so(SDL_Texture *t, int w, int h) {
+    float tw = 0, th = 0;
+    return t && SDL_GetTextureSize(t, &tw, &th) && tw == w && th == h;
+}
+
+// Draws "p" at n sizes in one frame, and says whether each came as a texture of its own size.
+static bool draw_sizes(gs_images *im, const char *url, const int (*sizes)[2], int n) {
+    bool all = true;
+    for (int i = 0; i < n; i++) all &= sized_so(gs_images_get(im, url, sizes[i][0], sizes[i][1]), sizes[i][0], sizes[i][1]);
+    return all;
+}
+
+// How often a file is decoded: once for each size it is drawn at, and not at all for sizes passed through.
+static void test_image_sizes(SDL_Renderer *r, bytes png) {
+    static const int two[][2] = { { 30, 20 }, { 12, 12 } };
+    int most[8][2];
+    for (int i = 0; i < 8; i++) most[i][0] = 10 + i, most[i][1] = 10;
+    gs_jobs *jobs = gs_jobs_new(2);
+    gs_images *im = gs_images_new(r, jobs, 8 << 20);
+    CHECK(gs_images_put(im, "p", png.p, png.n));
+    CHECK(gs_images_get(im, "p", 30, 20) == NULL);  // decoded on a worker first
+    gs_jobs_wait(jobs);
+    CHECK(gs_images_end_frame(im) && gs_images_decodes(im) == 1);
+    // A second size is drawn from the first until it is there, and then both cost nothing.
+    CHECK(sized_so(gs_images_get(im, "p", 30, 20), 30, 20) && sized_so(gs_images_get(im, "p", 12, 12), 30, 20));
+    bool there = false;
+    for (int i = 0; i < 200 && !there; i++) gs_images_end_frame(im), SDL_Delay(5), there = draw_sizes(im, "p", two, 2);
+    gs_images_end_frame(im);
+    CHECK(there && draw_sizes(im, "p", two, 2) && gs_images_decodes(im) == 2);
+    for (int i = 0; i < 100; i++) CHECK(draw_sizes(im, "p", two, 2) && !gs_images_end_frame(im));
+    CHECK(gs_images_decodes(im) == 2);
+    // A window resized: each frame a new size, for longer than one takes to settle. Then it stays, and
+    // the cache asks for frames until its size is there.
+    for (int i = 0; i < 40; i++) {
+        CHECK(gs_images_get(im, "p", 31 + i, 20 + i / 2) != NULL && gs_images_end_frame(im));
+        SDL_Delay(5);
+    }
+    CHECK(gs_images_decodes(im) == 2);
+    int frames = 0;
+    for (; frames < 400 && !sized_so(gs_images_get(im, "p", 80, 40), 80, 40); frames++) {
+        bool again = gs_images_end_frame(im);
+        if (!again) gs_jobs_wait(jobs), again = gs_images_end_frame(im);  // (a worker is on it, and says when it is done)
+        CHECK(again);
+        SDL_Delay(5);
+    }
+    CHECK(frames > 5 && frames < 400 && gs_images_decodes(im) == 3 && !gs_images_end_frame(im));
+    // More sizes at once than there are places: those without one are drawn from another, and nothing is
+    // made again and again, in whichever order they are drawn.
+    for (int i = 0; i < 80; i++) {
+        for (int k = 0; k < 8; k++) CHECK(gs_images_get(im, "p", most[i & 1 ? k : 7 - k][0], 10) != NULL);
+        gs_images_end_frame(im), SDL_Delay(5);
+    }
+    gs_jobs_wait(jobs);
+    int before = gs_images_decodes(im);
+    for (int i = 0; i < 80; i++) {
+        for (int k = 0; k < 8; k++) gs_images_get(im, "p", most[i & 1 ? k : 7 - k][0], 10);
+        gs_images_end_frame(im), SDL_Delay(5);
+    }
+    gs_jobs_wait(jobs);
+    CHECK(before <= 9 && gs_images_decodes(im) == before);
+#ifndef _WIN32
+    // Two sizes wanted while it downloads (a file: URL, which WinHTTP does not take): one decode for both.
+    char path[1100], url[1200], *pref = SDL_GetPrefPath("gesso", "tests");
+    SDL_snprintf(path, sizeof path, "%simage-sizes.png", pref);
+    SDL_free(pref);
+    CHECK(SDL_SaveFile(path, png.p, png.n));
+    SDL_snprintf(url, sizeof url, "file://%s", path);
+    for (char *p = strchr(url, ' '); p; p = strchr(p, ' ')) memmove(p + 3, p + 1, strlen(p + 1) + 1), memcpy(p, "%20", 3);  // ("Application Support")
+    before = gs_images_decodes(im);
+    SDL_LockMutex(hold = SDL_CreateMutex());
+    gs_jobs_add(jobs, held, NULL), gs_jobs_add(jobs, held, NULL);  // (both workers kept busy until both sizes are asked for)
+    CHECK(!gs_images_get(im, url, 30, 20) && !gs_images_get(im, url, 12, 12));
+    SDL_UnlockMutex(hold);
+    gs_jobs_wait(jobs);
+    SDL_DestroyMutex(hold);
+    CHECK(draw_sizes(im, url, two, 2) && gs_images_decodes(im) == before + 1);
+    SDL_RemovePath(path);
+#endif
+    gs_images_free(im), gs_jobs_free(jobs);
+
+    // Without workers an image handed over is there in the call that asks, at every size.
+    im = gs_images_new(r, NULL, 8 << 20);
+    CHECK(gs_images_put(im, "p", png.p, png.n));
+    for (int i = 0; i < 20; i++) {
+        CHECK(draw_sizes(im, "p", two, 2));
+        gs_images_end_frame(im);
+    }
+    CHECK(gs_images_decodes(im) == 2);
+    gs_images_free(im);
+}
+
 void test_image(void) {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
@@ -58,6 +154,8 @@ void test_image(void) {
     int w = 0, h = 0;
     CHECK(gs_images_size(im, "flat", &w, &h) && w == 40 && h == 20);
     CHECK(gs_images_size(im, "turned", &w, &h) && w == 20 && h == 40);  // the right way up
+    CHECK(gs_images_get(im, "flat", 10, 10) == NULL);  // (decoded on a worker first)
+    gs_jobs_wait(jobs);
     CHECK(gs_images_get(im, "flat", 10, 10) != NULL);
     // A WebP, still and animated (its first frame): its size from its header, and a texture.
     size_t webp_len = 0, anim_len = 0;
@@ -65,6 +163,7 @@ void test_image(void) {
     CHECK(webp && anim && gs_images_put(im, "still.webp", webp, webp_len) && gs_images_put(im, "anim.webp", anim, anim_len));
     CHECK(gs_images_size(im, "still.webp", &w, &h) && w == 5 && h == 3);
     CHECK(gs_images_size(im, "anim.webp", &w, &h) && w == 8 && h == 8);
+    gs_images_get(im, "still.webp", 5, 3), gs_images_get(im, "anim.webp", 8, 8), gs_jobs_wait(jobs);
     CHECK(gs_images_get(im, "still.webp", 5, 3) != NULL && gs_images_get(im, "anim.webp", 8, 8) != NULL);
     SDL_free(webp), SDL_free(anim);
     // Copied: a PNG as its own file, and as BMP; a photo that says how it is turned the right way up in both.
@@ -201,6 +300,7 @@ void test_image(void) {
     SDL_DestroyTexture(big);
     gs_ui_free(ui), gs_fontset_free(fs);
     gs_images_free(im), gs_jobs_free(jobs);
+    test_image_sizes(r, png);
     free(png.p), free(jpg.p), free(turned.p);
     SDL_DestroyRenderer(r), SDL_DestroyWindow(win);
     SDL_Quit();

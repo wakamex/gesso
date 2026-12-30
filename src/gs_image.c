@@ -11,8 +11,20 @@
 
 #define TEXTURE_FRAMES 300  // a texture not drawn for this many frames (5 s at 60 fps) is freed
 #define MAX_IMAGES 1024
+#define SIZES 6            // textures of one image at once
+#define SETTLED_MS 150     // a new size asked for this long is there to stay
 
 typedef enum { EMPTY, LOADING, READY, FAILED } image_state;
+
+// One size of an image: wanted, then being decoded, then pixels, then a texture.
+typedef struct {
+    int w, h;                // 0 for a free place
+    SDL_Texture *texture;
+    uint8_t *px;             // decoded on a worker and waiting to become that texture
+    bool taken;              // a worker is on it
+    uint64_t used;           // the frame it was last drawn in
+    uint64_t since;          // when it was first wanted, in milliseconds
+} sized;
 
 typedef struct {
     char *url;
@@ -21,8 +33,7 @@ typedef struct {
     uint8_t *data;           // the compressed file
     size_t len;
     uint64_t used;           // the frame it was last drawn in
-    SDL_Texture *texture;
-    int w, h;                // the texture's size
+    sized sizes[SIZES];
     int nw, nh;              // the image's own size, the right way up, once read (0 before)
     SDL_Texture *full;       // the image whole, for a view of it alone
     uint8_t *full_px;        // its pixels, decoded on a worker and waiting to become that texture
@@ -40,9 +51,25 @@ struct gs_images {
     uint64_t frame;
     SDL_AtomicInt arrived;   // downloads finished since the last end of frame
     SDL_AtomicInt pending;
+    SDL_AtomicInt decodes;
 };
 
 typedef struct { gs_images *im; int index, max_side; char url[1024]; } download;
+
+static void drop_sizes(image *it) {
+    for (sized *s = it->sizes; s < it->sizes + SIZES; s++) {
+        if (s->texture) SDL_DestroyTexture(s->texture);
+        free(s->px);
+        *s = (sized){ 0 };
+    }
+}
+
+// Runs a job on a worker, or at once where the app gave none.
+static void start(gs_images *im, gs_job_fn *fn, void *user) {
+    SDL_AddAtomicInt(&im->pending, 1);
+    if (im->jobs) gs_jobs_add(im->jobs, fn, user);
+    else fn(user);
+}
 
 static uint32_t hash(const char *s) {
     uint32_t h = 2166136261u;
@@ -62,12 +89,14 @@ void gs_images_free(gs_images *im) {
     while (SDL_GetAtomicInt(&im->pending)) SDL_Delay(5);
     for (int i = 0; i < MAX_IMAGES; i++) {
         free(im->items[i].url), SDL_free(im->items[i].data), free(im->items[i].full_px);
-        if (im->items[i].texture) SDL_DestroyTexture(im->items[i].texture);
+        drop_sizes(&im->items[i]);
         if (im->items[i].full) SDL_DestroyTexture(im->items[i].full);
     }
     SDL_DestroyMutex(im->lock);
     free(im);
 }
+
+static void decode_sizes(gs_images *im, image *it);
 
 static void fetch(void *user) {
     download *d = user;
@@ -77,11 +106,13 @@ static void fetch(void *user) {
     int status = gs_http_fetch(&(gs_http_request){ .url = d->url, .follow = true, .timeout_ms = 20000 }, &body, &len);
     SDL_LockMutex(im->lock);
     image *it = &im->items[d->index];
+    bool came = false;
     if (it->url && !strcmp(it->url, d->url)) {  // (still the same image: the slot may have been reused)
-        if (status == 200 && len) it->data = (uint8_t *)body, it->len = len, it->state = READY, im->bytes += len, body = NULL;
+        if (status == 200 && len) it->data = (uint8_t *)body, it->len = len, it->state = READY, im->bytes += len, body = NULL, came = it->decoding = true;
         else it->state = FAILED;
     }
     SDL_UnlockMutex(im->lock);
+    if (came) decode_sizes(im, it);  // (here, as a job of its own would wait behind the other downloads)
     SDL_free(body);
     free(d);
     SDL_AddAtomicInt(&im->arrived, 1);
@@ -99,7 +130,7 @@ static void trim(gs_images *im) {
         if (!oldest) return;
         im->bytes -= oldest->len;
         SDL_free(oldest->data), free(oldest->full_px);
-        if (oldest->texture) SDL_DestroyTexture(oldest->texture);
+        drop_sizes(oldest);
         if (oldest->full) SDL_DestroyTexture(oldest->full);
         free(oldest->url);
         *oldest = (image){ 0 };
@@ -149,7 +180,7 @@ static uint8_t *webp_decode(const uint8_t *data, size_t len, int *w, int *h) {
 }
 
 // The file decoded to RGBA, the right way up. free() the result.
-static uint8_t *decode(const uint8_t *data, size_t len, int *w, int *h) {
+static uint8_t *unpack(const uint8_t *data, size_t len, int *w, int *h) {
     if (len >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4)) return webp_decode(data, len, w, h);
     int sw, sh, n, turn = orientation(data, len);
     uint8_t *src = stbi_load_from_memory(data, (int)len, &sw, &sh, &n, 4);
@@ -165,6 +196,11 @@ static uint8_t *decode(const uint8_t *data, size_t len, int *w, int *h) {
         }
     stbi_image_free(src);
     return (uint8_t *)out;
+}
+
+static uint8_t *decode(gs_images *im, const image *it, int *w, int *h) {
+    SDL_AddAtomicInt(&im->decodes, 1);
+    return unpack(it->data, it->len, w, h);
 }
 
 // Scales pixels to dw x dh with a box filter, taking the part of the source from (ox, oy) on at k
@@ -191,18 +227,52 @@ static SDL_Texture *texture_of(gs_images *im, const uint8_t *px, int w, int h) {
     return t;
 }
 
-// Decodes the file and scales it to cover w x h, cropping the excess.
-static SDL_Texture *make_texture(gs_images *im, image *it, int w, int h) {
-    int sw, sh;
-    uint8_t *src = decode(it->data, it->len, &sw, &sh);
-    if (!src) return NULL;
-    it->nw = sw, it->nh = sh;
-    float k = fmaxf((float)w / sw, (float)h / sh);
-    uint8_t *dst = scaled(src, sw, sh, w, h, k, (sw - w / k) / 2, (sh - h / k) / 2);
+static bool has_texture(const image *it) {
+    for (const sized *s = it->sizes; s < it->sizes + SIZES; s++)
+        if (s->texture || s->px) return true;
+    return false;
+}
+
+// Whether a size is to be decoded now: the first ones at once, others when they are there to stay.
+static bool due(const gs_images *im, const image *it, const sized *s) {
+    return s->w && !s->texture && !s->px && !s->taken && (!im->jobs || !has_texture(it) || SDL_GetTicks() - s->since >= SETTLED_MS);
+}
+
+// Decodes an image once for every size that is due, each scaled to cover its w x h, cropping the
+// excess. Called without the lock and with `decoding` set, which keeps the image and its compressed copy.
+static void decode_sizes(gs_images *im, image *it) {
+    sized *taken[SIZES];
+    uint8_t *px[SIZES] = { 0 }, *src = NULL;
+    int n = 0, sw = 0, sh = 0;
+    SDL_LockMutex(im->lock);
+    for (sized *s = it->sizes; s < it->sizes + SIZES; s++)
+        if (due(im, it, s)) taken[n++] = s;
+    for (int i = 0; i < n; i++) taken[i]->taken = true;  // (which keeps its place and its size)
+    SDL_UnlockMutex(im->lock);
+    if (n) src = decode(im, it, &sw, &sh);
+    for (int i = 0; src && i < n; i++) {
+        int w = taken[i]->w, h = taken[i]->h;
+        float k = fmaxf((float)w / sw, (float)h / sh);
+        px[i] = scaled(src, sw, sh, w, h, k, (sw - w / k) / 2, (sh - h / k) / 2);
+    }
     free(src);
-    SDL_Texture *t = texture_of(im, dst, w, h);
-    free(dst);
-    return t;
+    SDL_LockMutex(im->lock);
+    for (int i = 0; i < n; i++) {
+        taken[i]->taken = false, taken[i]->px = px[i];
+        if (!px[i]) it->state = FAILED;
+    }
+    if (sw) it->nw = sw, it->nh = sh;
+    it->decoding = false;
+    SDL_UnlockMutex(im->lock);
+}
+
+static void size_job(void *user) {
+    download *d = user;
+    gs_images *im = d->im;
+    decode_sizes(im, &im->items[d->index]);
+    free(d);
+    SDL_AddAtomicInt(&im->arrived, 1);
+    SDL_AddAtomicInt(&im->pending, -1);
 }
 
 // The image's place in the cache, with its download begun when it is new. Call with the lock held.
@@ -219,9 +289,37 @@ static image *entry(gs_images *im, const char *url) {
     *slot = (image){ .url = SDL_strdup(url), .hash = hs, .state = LOADING };
     d->im = im, d->index = (int)(slot - im->items);
     SDL_strlcpy(d->url, url, sizeof d->url);
-    SDL_AddAtomicInt(&im->pending, 1);
-    gs_jobs_add(im->jobs, fetch, d);
+    start(im, fetch, d);
     return slot;
+}
+
+// The texture an image has that is closest in width and height, or NULL.
+static sized *nearest(image *it, int w, int h) {
+    sized *best = NULL;
+    float least = 0;
+    for (sized *s = it->sizes; s < it->sizes + SIZES; s++) {
+        if (!s->texture) continue;
+        float off = fabsf(logf((float)s->w / w)) + fabsf(logf((float)s->h / h));
+        if (!best || off < least) best = s, least = off;
+    }
+    return best;
+}
+
+// The image's place for a size, a new one in place of the least recently drawn when it has none yet;
+// NULL when every place was drawn in this frame or the last, so that sizes in use never push each
+// other out. Call with the lock held.
+static sized *size_of(gs_images *im, image *it, int w, int h) {
+    sized *place = NULL;
+    for (sized *s = it->sizes; s < it->sizes + SIZES; s++) {
+        if (s->w == w && s->h == h) return s->used = im->frame, s;
+        bool free_to_take = !s->w || (!s->taken && s->used + 1 < im->frame);
+        if (free_to_take && (!place || (place->w && (!s->w || s->used < place->used)))) place = s;
+    }
+    if (!place) return NULL;
+    if (place->texture) SDL_DestroyTexture(place->texture);
+    free(place->px);
+    *place = (sized){ .w = w, .h = h, .used = im->frame, .since = SDL_GetTicks() };
+    return place;
 }
 
 SDL_Texture *gs_images_get(gs_images *im, const char *url, int w, int h) {
@@ -229,14 +327,22 @@ SDL_Texture *gs_images_get(gs_images *im, const char *url, int w, int h) {
     SDL_LockMutex(im->lock);
     image *it = entry(im, url);
     SDL_Texture *t = NULL;
-    if (it) {
-        it->used = im->frame;
-        if (it->state == READY && (!it->texture || it->w != w || it->h != h)) {
-            if (it->texture) SDL_DestroyTexture(it->texture);
-            it->texture = make_texture(im, it, w, h), it->w = w, it->h = h;
-            if (!it->texture) it->state = FAILED;
+    if (it) it->used = im->frame;
+    if (it && (it->state == READY || it->state == LOADING)) {  // (a size wanted while it loads is decoded as it arrives)
+        sized *s = size_of(im, it, w, h);
+        download *d = s && it->state == READY && !it->decoding && due(im, it, s) ? malloc(sizeof *d) : NULL;
+        if (d) {
+            *d = (download){ .im = im, .index = (int)(it - im->items) };
+            it->decoding = true;
+            start(im, size_job, d);
         }
-        t = it->texture;
+        if (s && s->px) {
+            s->texture = texture_of(im, s->px, w, h);
+            free(s->px), s->px = NULL;
+            if (!s->texture) it->state = FAILED;
+        }
+        if (!s || !s->texture) s = nearest(it, w, h);
+        if (s) s->used = im->frame, t = s->texture;
     }
     SDL_UnlockMutex(im->lock);
     return t;
@@ -267,7 +373,7 @@ static void decode_full(void *user) {
     gs_images *im = d->im;
     image *it = &im->items[d->index];
     int w = 0, h = 0;
-    uint8_t *px = decode(it->data, it->len, &w, &h);  // (its compressed copy is kept while `decoding` is set)
+    uint8_t *px = decode(im, it, &w, &h);  // (its compressed copy is kept while `decoding` is set)
     int longest = SDL_max(w, h);
     if (px && longest > d->max_side) {
         float k = (float)d->max_side / longest;
@@ -303,8 +409,7 @@ SDL_Texture *gs_images_full(gs_images *im, const char *url, int *w, int *h) {
                 d->im = im, d->index = (int)(it - im->items), d->max_side = SDL_clamp(limit, 256, 8192);
                 SDL_strlcpy(d->url, url, sizeof d->url);
                 it->decoding = true;
-                SDL_AddAtomicInt(&im->pending, 1);
-                gs_jobs_add(im->jobs, decode_full, d);
+                start(im, decode_full, d);
             }
         }
         if ((t = it->full)) {
@@ -317,19 +422,27 @@ SDL_Texture *gs_images_full(gs_images *im, const char *url, int *w, int *h) {
 }
 
 bool gs_images_end_frame(gs_images *im) {
+    bool unsettled = false;
     SDL_LockMutex(im->lock);
     for (int i = 0; i < MAX_IMAGES; i++) {
         image *it = &im->items[i];
-        if (it->texture && it->used + TEXTURE_FRAMES < im->frame) SDL_DestroyTexture(it->texture), it->texture = NULL;
+        for (sized *s = it->sizes; it->state != EMPTY && s < it->sizes + SIZES; s++) {
+            bool only_wanted = s->w && !s->texture && !s->px && !s->taken;
+            if (only_wanted ? s->used < im->frame : s->w && !s->taken && s->used + TEXTURE_FRAMES < im->frame) {
+                if (s->texture) SDL_DestroyTexture(s->texture);
+                free(s->px), *s = (sized){ 0 };
+            } else if (only_wanted && it->state == READY && !it->decoding) unsettled = true;
+        }
         if (it->full && it->full_used + TEXTURE_FRAMES < im->frame) SDL_DestroyTexture(it->full), it->full = NULL;
     }
     im->frame++;
     trim(im);
     SDL_UnlockMutex(im->lock);
-    return SDL_SetAtomicInt(&im->arrived, 0) != 0;
+    return SDL_SetAtomicInt(&im->arrived, 0) != 0 || unsettled;
 }
 
 size_t gs_images_bytes(const gs_images *im) { return im->bytes; }
+int gs_images_decodes(gs_images *im) { return SDL_GetAtomicInt(&im->decodes); }
 
 void *gs_images_file(gs_images *im, const char *url, size_t *len) {
     uint32_t hs = hash(url);
@@ -388,7 +501,7 @@ bool gs_images_copy(gs_images *im, const char *url) {
     size_t len;
     void *file = gs_images_file(im, url, &len);
     int w, h;
-    uint8_t *px = file ? decode(file, len, &w, &h) : NULL;
+    uint8_t *px = file ? unpack(file, len, &w, &h) : NULL;
     SDL_Surface *view = px ? SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, px, w * 4) : NULL;
     // (a BMP's see-through parts are read in different ways, so it has none)
     SDL_Surface *plain = view ? SDL_CreateSurface(w, h, SDL_PIXELFORMAT_BGR24) : NULL;

@@ -2,9 +2,9 @@
 // time whole. Each is downloaded once on a
 // worker (gs_jobs, gs_http), kept as its compressed file under a byte limit (the least recently drawn
 // go first), decoded with stb_image (JPEG, PNG and a GIF's first frame) or libwebp
-// (WebP, an animated one's first frame) to the size it is drawn at, and held as a texture
+// (WebP, an animated one's first frame) to the sizes it is drawn at, and held as textures
 // only while it is drawn: a texture not drawn for a few seconds is freed and made again from the
-// compressed copy when needed.
+// compressed copy when needed. Decoding is done on the workers too.
 #pragma once
 #include <SDL3/SDL.h>
 #include <stdbool.h>
@@ -14,11 +14,16 @@
 
 typedef struct gs_images gs_images;
 
+// `jobs` may be NULL for a cache that is only handed images (gs_images_put): each is then decoded in the
+// call that first asks for it at a size.
 gs_images *gs_images_new(SDL_Renderer *r, gs_jobs *jobs, size_t cache_bytes);
 void gs_images_free(gs_images *im);  // waits for downloads in flight
 
 // The image at url as a w x h pixel texture (scaled to cover, cropping the excess), or NULL while it
-// loads or when it failed. Call it each frame for each image drawn, on the rendering thread.
+// loads or when it failed. Call it each frame for each image drawn, on the rendering thread. The same
+// image may be drawn at up to six sizes at once. A size that is new while the image has another gets the texture
+// nearest to it, for the app to draw stretched, until it has been asked for in each frame for 150 ms
+// and decoded: a window being resized decodes nothing for the sizes it passes through.
 SDL_Texture *gs_images_get(gs_images *im, const char *url, int w, int h);
 // The image's own size in pixels, the right way up, once it has loaded (false until then): for
 // laying it out at its own shape before drawing it. A JPEG that says how it is to be turned (a
@@ -31,9 +36,11 @@ bool gs_images_size(gs_images *im, const char *url, int *w, int *h);
 // get the texture's size.
 SDL_Texture *gs_images_full(gs_images *im, const char *url, int *w, int *h);
 // Frees textures not drawn lately; call once a frame. True when an image finished loading since the
-// last call, so an app that draws only on change knows to draw again.
+// last call, or was drawn from a texture of another size that is to be replaced, so an app that draws
+// only on change knows to draw again.
 bool gs_images_end_frame(gs_images *im);
 size_t gs_images_bytes(const gs_images *im);  // compressed bytes held
+int gs_images_decodes(gs_images *im);         // how often a file has been decoded so far, to measure by
 // Adds an image the app already has (a compressed JPEG, PNG or WebP file in memory) under a name used as
 // its url, as if downloaded: for bundled or generated images. False when the cache is full.
 bool gs_images_put(gs_images *im, const char *url, const void *data, size_t len);
