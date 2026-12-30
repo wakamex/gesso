@@ -33,6 +33,7 @@ void test_media(void);
 void test_movie(void);
 void test_notify(void);
 void test_oauth(void);
+void test_process(void);
 void test_secret(void);
 void test_sound(void);
 void test_stream(void);

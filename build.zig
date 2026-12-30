@@ -259,16 +259,16 @@ pub fn build(b: *std.Build) void {
     // gs_desk, one implementation per system.
     mod.addCSourceFiles(.{ .root = b.path("src"), .files = &.{"gs_desk.c"}, .flags = flags });
     switch (target.result.os.tag) {
-        .windows => mod.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "gs_desk_windows.c", "gs_notify_windows.c", "gs_nowplaying_windows.c" }, .flags = flags }),
+        .windows => mod.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "gs_desk_windows.c", "gs_process_windows.c", "gs_notify_windows.c", "gs_nowplaying_windows.c" }, .flags = flags }),
         .macos => {
             mod.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "gs_desk_macos.c", "gs_desk_unix.c" }, .flags = flags });
-            for ([_][]const u8{ "gs_desk_macos.m", "gs_notify_macos.m", "gs_nowplaying_macos.m" }) |f| mod.addCSourceFile(.{ .file = b.path(b.fmt("src/{s}", .{f})), .flags = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter" } });
+            for ([_][]const u8{ "gs_desk_macos.m", "gs_process_macos.m", "gs_notify_macos.m", "gs_nowplaying_macos.m" }) |f| mod.addCSourceFile(.{ .file = b.path(b.fmt("src/{s}", .{f})), .flags = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter" } });
             for ([_][]const u8{ "AppKit", "Carbon", "ApplicationServices", "UserNotifications", "Security", "MediaPlayer" }) |f| mod.linkFramework(f, .{});
         },
         .linux => if (android)
-            mod.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "gs_android.c", "gs_desk_android.c", "gs_desk_unix.c", "gs_notify_android.c" }, .flags = flags })
+            mod.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "gs_android.c", "gs_desk_android.c", "gs_process_linux.c", "gs_desk_unix.c", "gs_notify_android.c" }, .flags = flags })
         else
-            mod.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "gs_desk_linux.c", "gs_desk_unix.c", "gs_notify_linux.c", "gs_nowplaying_linux.c" }, .flags = flags }),
+            mod.addCSourceFiles(.{ .root = b.path("src"), .files = &.{ "gs_desk_linux.c", "gs_process_linux.c", "gs_desk_unix.c", "gs_notify_linux.c", "gs_nowplaying_linux.c" }, .flags = flags }),
         else => {},
     }
     if (target.result.isGnuLibC() and target.result.os.versionRange().gnuLibCVersion().?.order(.{ .major = 2, .minor = 29, .patch = 0 }) == .lt)
@@ -314,7 +314,7 @@ pub fn build(b: *std.Build) void {
 
     // zig build test: every module's checks (tests/), with the video modules' under -Dvideo.
     const tests = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
-    tests.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{ "main.c", "abr.c", "base64.c", "eta.c", "loopback.c", "ed25519.c", "gif.c", "hls.c", "http.c", "image.c", "json.c", "live.c", "desk.c", "media.c", "movie.c", "notify.c", "nowplaying.c", "oauth.c", "secret.c", "sound.c", "stream.c", "text.c", "ui.c", "update.c", "voice.c" }, .flags = if (av != null) flags ++ &[_][]const u8{"-DGS_TEST_VIDEO"} else flags });
+    tests.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{ "main.c", "abr.c", "base64.c", "eta.c", "loopback.c", "ed25519.c", "gif.c", "hls.c", "http.c", "image.c", "json.c", "live.c", "desk.c", "media.c", "movie.c", "notify.c", "nowplaying.c", "oauth.c", "process.c", "secret.c", "sound.c", "stream.c", "text.c", "ui.c", "update.c", "voice.c" }, .flags = if (av != null) flags ++ &[_][]const u8{"-DGS_TEST_VIDEO"} else flags });
     tests.addIncludePath(b.path("src"));
     if (av) |a| for (a.include) |dir| tests.addIncludePath(dir);
     useSdk(tests, macos_sdk);

@@ -23,6 +23,7 @@ static const struct { const char *name; void (*run)(void); } tests[] = {
     { "gs_notify", test_notify },
     { "gs_nowplaying", test_nowplaying },
     { "gs_oauth", test_oauth },
+    { "gs_process", test_process },
     { "gs_secret", test_secret },
     { "gs_sound", test_sound },
     { "gs_stream", test_stream },
