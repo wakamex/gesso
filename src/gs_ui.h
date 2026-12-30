@@ -356,6 +356,10 @@ void gs_ui_menu_end(gs_ui *ui);
 // fills in.)
 typedef struct { int first, end; float y; bool activated; float above, below; } gs_ui_rows;
 gs_ui_rows gs_ui_list(gs_ui *ui, gs_rect area, const char *id, int count, float row_h, int *selected);
+// For a list searched with a field: called before gs_ui_list, it gives the next list Up, Down, Page Up,
+// Page Down and Enter while the field `id` has the keyboard (Home and End stay the field's), and keeps
+// in view a selection the app moves, as to the first row for a new search.
+void gs_ui_list_keys_from(gs_ui *ui, const char *id);
 void gs_ui_list_end(gs_ui *ui);
 
 // A scrolling list of `count` rows whose heights differ, heights[i] points for row i from the top

@@ -521,6 +521,43 @@ static void scan(SDL_Scancode sc, SDL_Keycode k, SDL_Keymod mod) {
     gs_ui_event(ui, &e);
 }
 
+// A list searched with a field: the arrows and Enter are the list's while the field has the keyboard.
+static int found;
+static bool opened;
+static gs_ui_rows matches;
+static void search_frame(bool keys) {
+    gs_ui_begin(ui);
+    gs_ui_field(ui, (gs_rect){ 0, 0, 200, 30 }, "search", field, sizeof field, "Search");
+    if (keys) gs_ui_list_keys_from(ui, "search");
+    matches = gs_ui_list(ui, (gs_rect){ 0, 40, 200, 100 }, "matches", 50, 20, &found);
+    gs_ui_list_end(ui);
+    opened = matches.activated;
+    gs_ui_end(ui);
+}
+
+static void test_ui_list_search(void) {
+    found = 0, field[0] = 0;
+    gs_ui_focus(ui, "search"), search_frame(false);
+    key(SDLK_DOWN, 0), search_frame(false);
+    CHECK(found == 0);  // (not unless asked)
+    search_frame(true);
+    key(SDLK_DOWN, 0), key(SDLK_DOWN, 0), search_frame(true);
+    CHECK(found == 2 && gs_ui_focused(ui, "search") && !opened);
+    key(SDLK_UP, 0), search_frame(true);
+    CHECK(found == 1);
+    for (int i = 0; i < 9; i++) key(SDLK_DOWN, 0);
+    search_frame(true);
+    CHECK(found == 10 && matches.first <= 10 && matches.y + 11 * 20 <= 140.5f);  // (scrolled into view)
+    key(SDLK_HOME, 0), search_frame(true);
+    CHECK(found == 10);  // (the field's)
+    key(SDLK_RETURN, 0), search_frame(true);
+    CHECK(opened && found == 10);
+    found = 0, search_frame(true);
+    CHECK(matches.first == 0 && matches.y == 40);  // (moved by the app: in view too)
+    gs_ui_focus(ui, NULL), key(SDLK_DOWN, 0), search_frame(true);
+    CHECK(found == 0);  // (nor without the keyboard)
+}
+
 static void test_ui_hotkey(void) {
     char a[64];
     CHECK(gs_ui_accelerator(SDL_SCANCODE_F5, SDL_KMOD_LALT, a, sizeof a) && !strcmp(a, "Alt+F5"));
@@ -1428,6 +1465,7 @@ void test_ui(void) {
     test_ui_keyboard();
     test_ui_form();
     test_ui_hotkey();
+    test_ui_list_search();
     test_ui_draw(r);
     test_ui_zoom(r);
     test_ui_touch();

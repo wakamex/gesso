@@ -178,6 +178,7 @@ struct gs_ui {
     clip_state clip, list_clip;  // the clip in force, which the pointer cannot reach through; and the one a list put aside
     gs_rect list_area;
     bool list_marked;
+    uint32_t list_keys;      // the field whose arrow keys the next list takes (gs_ui_list_keys_from)
     uint32_t page;           // the page being drawn
     clip_state page_clip;
     bool modal_last, modal_now, in_modal;  // a modal was drawn last frame, has been drawn in this one, is being drawn
@@ -2100,21 +2101,25 @@ static void list_begin(gs_ui *ui, gs_rect area, bool focused, uint32_t id) {
     ui->list_clip = clip_push(ui, area);
 }
 
+void gs_ui_list_keys_from(gs_ui *ui, const char *id) { ui->list_keys = hash(id); }
+
 gs_ui_rows gs_ui_list(gs_ui *ui, gs_rect area, const char *id, int count, float row_h, int *selected) {
     uint32_t h = hash(id);
     widget *w = state(ui, h);
     gs_ui_rows rows = { 0 };
     float max_scroll = fmaxf(0, count * row_h - area.h);
-    bool moved = false, focused = stop_at(ui, h, area);
+    bool focused = stop_at(ui, h, area), searched = ui->list_keys && ui->focus == ui->list_keys;
+    bool moved = ui->list_keys && *selected != w->cursor;  // (by the app since the last frame)
+    ui->list_keys = 0;
     if (gs_ui_hovered(ui, area) && (ui->in.wheel || ui->in.pan)) wheel_scroll(ui, area, &w->scroll, max_scroll, row_h * 1.5f);
-    if (focused && count) {
+    if ((focused || searched) && count) {
         int page = (int)fmaxf(1, area.h / row_h - 1), sel = *selected;
         while (gs_ui_key(ui, SDLK_DOWN, 0)) sel++, moved = true;  // (every press since the last frame)
         while (gs_ui_key(ui, SDLK_UP, 0)) sel--, moved = true;
         while (gs_ui_key(ui, SDLK_PAGEDOWN, 0)) sel += page, moved = true;
         while (gs_ui_key(ui, SDLK_PAGEUP, 0)) sel -= page, moved = true;
-        if (gs_ui_key(ui, SDLK_HOME, 0)) sel = 0, moved = true;
-        if (gs_ui_key(ui, SDLK_END, 0)) sel = count - 1, moved = true;
+        if (focused && gs_ui_key(ui, SDLK_HOME, 0)) sel = 0, moved = true;
+        if (focused && gs_ui_key(ui, SDLK_END, 0)) sel = count - 1, moved = true;
         *selected = sel < 0 ? 0 : sel >= count ? count - 1 : sel;
         if (*selected >= 0 && (gs_ui_key(ui, SDLK_RETURN, 0) || gs_ui_key(ui, SDLK_KP_ENTER, 0))) rows.activated = true;
     }
@@ -2130,6 +2135,7 @@ gs_ui_rows gs_ui_list(gs_ui *ui, gs_rect area, const char *id, int count, float 
         if (i >= 0 && i < count) *selected = i, rows.activated = true;
         if (ui->focus != h) gs_ui_focus(ui, id);
     }
+    w->cursor = *selected;
     rows.first = (int)(w->scroll / row_h);
     rows.end = SDL_min(count, (int)((w->scroll + area.h) / row_h) + 1);
     rows.y = area.y - w->scroll;
