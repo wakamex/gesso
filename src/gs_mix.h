@@ -3,6 +3,7 @@
 // The same mix can be rendered offline (gs_mix_render) for tests and exports.
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 
 typedef void gs_mix_fn(void *user, float *lr, int frames);
 
@@ -21,7 +22,15 @@ void gs_mix_set_volume(float v);
 // sound and is what Android Auto and other car hosts play the phone's sound for: an app that plays
 // without it is silent in the car. Elsewhere it does nothing. Taken only while there is sound to hear,
 // as other apps stay paused while it is held. False when Android refused it.
+// In the car it is taken whole, which other apps do not play on after by themselves, and a stream opened
+// before the car was connected is opened again: see gs_mix_in_car.
 bool gs_mix_focus(bool take);
+// True when the phone is connected to a car through Android Auto. Android is asked each time, and answers
+// when the app's manifest has <queries><provider android:authorities="androidx.car.app.connection" /></queries>.
+// gs_mix_open then leaves out Android's low latency, whose shortest path cannot be sent to the car.
+bool gs_mix_in_car(void);
+// Where Android sends the app's sound now, for a log: its device types, as "2" for the speaker. Empty elsewhere.
+void gs_mix_route(char *out, size_t size);
 
 // Sums every source into lr (overwritten) with a soft limiter. Called by the device, or directly.
 void gs_mix_render(float *lr, int frames);

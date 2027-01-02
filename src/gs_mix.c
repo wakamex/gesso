@@ -17,6 +17,7 @@ static struct {
     struct { gs_mix_fn *fn; void *user; } src[MAX_SOURCES];
     uint64_t tapped;  // frames written to tap in all
     int device_frames;  // the playback device's buffer
+    bool car;  // opened for the car (gs_mix_in_car)
 } mix = { .rate = 48000, .volume = 1 };
 // Apart from mix, which has initial values and so is stored in the program file: zeros cost nothing.
 static float tap[TAP * 2];
@@ -57,6 +58,9 @@ static void SDLCALL feed(void *user, SDL_AudioStream *stream, int additional, in
 
 bool gs_mix_open(int rate) {
     mix.rate = rate;
+#if defined(__ANDROID__)
+    SDL_SetHint(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, (mix.car = gs_mix_in_car()) ? "0" : "1");
+#endif
     SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, rate };
     mix.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, NULL);
     if (!mix.stream) return false;
@@ -104,15 +108,49 @@ void gs_mix_set_volume(float v) {
 #if defined(__ANDROID__)
 #include "gs_android.h"
 
-bool gs_mix_focus(bool take) {
+static jclass focus_class(JNIEnv *env) {
     static jclass focus;
+    if (!focus && !(focus = gs_android_class(env, "dev.wakamex.gesso.Focus"))) SDL_LogError(SDL_LOG_CATEGORY_AUDIO, "gs_mix_focus: %s", SDL_GetError());
+    return focus;
+}
+
+bool gs_mix_in_car(void) {
+    JNIEnv *env = SDL_GetAndroidJNIEnv();
+    jclass focus = focus_class(env);
+    if (!focus) return false;
+    jobject activity = SDL_GetAndroidActivity();
+    bool car = (*env)->CallStaticBooleanMethod(env, focus, (*env)->GetStaticMethodID(env, focus, "inCar", "(Landroid/app/Activity;)Z"), activity);
+    if (gs_android_threw(env)) car = false;
+    (*env)->DeleteLocalRef(env, activity);
+    return car;
+}
+
+void gs_mix_route(char *out, size_t size) {
+    JNIEnv *env = SDL_GetAndroidJNIEnv();
+    jclass focus = focus_class(env);
+    if (size) *out = 0;
+    if (!focus) return;
+    jobject activity = SDL_GetAndroidActivity();
+    jstring route = (*env)->CallStaticObjectMethod(env, focus, (*env)->GetStaticMethodID(env, focus, "route", "(Landroid/app/Activity;)Ljava/lang/String;"), activity);
+    if (!gs_android_threw(env) && route) {
+        const char *text = (*env)->GetStringUTFChars(env, route, NULL);
+        if (text) SDL_strlcpy(out, text, size), (*env)->ReleaseStringUTFChars(env, route, text);
+    }
+    if (route) (*env)->DeleteLocalRef(env, route);
+    (*env)->DeleteLocalRef(env, activity);
+}
+
+bool gs_mix_focus(bool take) {
     static bool held;
     if (take == held) return true;
     JNIEnv *env = SDL_GetAndroidJNIEnv();
-    if (!focus && !(focus = gs_android_class(env, "dev.wakamex.gesso.Focus"))) return SDL_LogError(SDL_LOG_CATEGORY_AUDIO, "gs_mix_focus: %s", SDL_GetError()), false;
+    jclass focus = focus_class(env);
+    if (!focus) return false;
+    bool car = take && gs_mix_in_car();
+    if (take && mix.stream && car != mix.car) gs_mix_close(), gs_mix_open(mix.rate);
     jobject activity = SDL_GetAndroidActivity();
     bool ok = true;
-    if (take) ok = (*env)->CallStaticBooleanMethod(env, focus, (*env)->GetStaticMethodID(env, focus, "take", "(Landroid/app/Activity;)Z"), activity) && !gs_android_threw(env);
+    if (take) ok = (*env)->CallStaticBooleanMethod(env, focus, (*env)->GetStaticMethodID(env, focus, "take", "(Landroid/app/Activity;Z)Z"), activity, (jboolean)car) && !gs_android_threw(env);
     else (*env)->CallStaticVoidMethod(env, focus, (*env)->GetStaticMethodID(env, focus, "give", "(Landroid/app/Activity;)V"), activity), gs_android_threw(env);
     (*env)->DeleteLocalRef(env, activity);
     if (ok) held = take;
@@ -120,6 +158,8 @@ bool gs_mix_focus(bool take) {
 }
 #else
 bool gs_mix_focus(bool take) { (void)take; return true; }
+bool gs_mix_in_car(void) { return false; }
+void gs_mix_route(char *out, size_t size) { if (size) *out = 0; }
 #endif
 
 void gs_mix_add(gs_mix_fn *fn, void *user) {
