@@ -22,8 +22,9 @@ void gs_mix_set_volume(float v);
 // sound and is what Android Auto and other car hosts play the phone's sound for: an app that plays
 // without it is silent in the car. Elsewhere it does nothing. Taken only while there is sound to hear,
 // as other apps stay paused while it is held. False when Android refused it.
-// In the car it is taken whole, which other apps do not play on after by themselves, and a stream opened
-// before the car was connected is opened again: see gs_mix_in_car.
+// Called for as long as the sound plays: every two seconds it looks whether a car was connected since
+// (gs_mix_in_car), and then takes the focus again and opens the stream again, as sound that was already
+// open can go on playing from the phone.
 bool gs_mix_focus(bool take);
 // True when the phone is connected to a car through Android Auto. Android is asked each time, and answers
 // when the app's manifest has <queries><provider android:authorities="androidx.car.app.connection" /></queries>.

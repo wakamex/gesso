@@ -10,8 +10,7 @@ import android.net.Uri;
 import android.os.Build;
 
 // Audio focus, for gs_mix_focus (src/gs_mix.c): the app's sound holds it while it plays. Other apps'
-// sound pauses until it is given back. In the car it is asked for whole, as music apps do: Android Auto
-// passes the kind on, and a car may answer focus taken for a while by playing navigation's sound alone.
+// sound pauses until it is given back.
 public final class Focus {
     private static final AudioAttributes SPEECH = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -19,9 +18,9 @@ public final class Focus {
             .build();
     private static AudioFocusRequest request;
 
-    public static boolean take(Activity activity, boolean whole) {
+    public static boolean take(Activity activity) {
         give(activity);
-        request = new AudioFocusRequest.Builder(whole ? AudioManager.AUDIOFOCUS_GAIN : AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        request = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(SPEECH)
                 .build();
         if (activity.getSystemService(AudioManager.class).requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return true;

@@ -141,19 +141,23 @@ void gs_mix_route(char *out, size_t size) {
 }
 
 bool gs_mix_focus(bool take) {
-    static bool held;
-    if (take == held) return true;
+    static bool held, held_car;
+    static Uint64 looked;
+    if (!take && !held) return true;
+    if (take && held && SDL_GetTicks() - looked < 2000) return true;
     JNIEnv *env = SDL_GetAndroidJNIEnv();
     jclass focus = focus_class(env);
     if (!focus) return false;
     bool car = take && gs_mix_in_car();
+    looked = SDL_GetTicks();
+    if (take && held && car == held_car) return true;
     if (take && mix.stream && car != mix.car) gs_mix_close(), gs_mix_open(mix.rate);
     jobject activity = SDL_GetAndroidActivity();
     bool ok = true;
-    if (take) ok = (*env)->CallStaticBooleanMethod(env, focus, (*env)->GetStaticMethodID(env, focus, "take", "(Landroid/app/Activity;Z)Z"), activity, (jboolean)car) && !gs_android_threw(env);
+    if (take) ok = (*env)->CallStaticBooleanMethod(env, focus, (*env)->GetStaticMethodID(env, focus, "take", "(Landroid/app/Activity;)Z"), activity) && !gs_android_threw(env);
     else (*env)->CallStaticVoidMethod(env, focus, (*env)->GetStaticMethodID(env, focus, "give", "(Landroid/app/Activity;)V"), activity), gs_android_threw(env);
     (*env)->DeleteLocalRef(env, activity);
-    if (ok) held = take;
+    held = take && ok, held_car = car;
     return ok;
 }
 #else
